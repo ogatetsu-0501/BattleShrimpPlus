@@ -36,6 +36,8 @@ namespace BattleShrimpPlus
         public readonly HashSet<int> Pending = new HashSet<int>();
         public readonly HashSet<int> DeathsThisRound = new HashSet<int>();
         public readonly HashSet<int> Participants = new HashSet<int>();
+        public Guid MatchId { get; } = Guid.NewGuid();
+        public int RoundNumber { get; private set; }
         private bool hasOffered;
         public bool HasEnded { get; private set; }
         public bool Valid(int id) => id >= 0 && id < Capacity;
@@ -98,6 +100,7 @@ namespace BattleShrimpPlus
         {
             Pending.Clear();
             DeathsThisRound.Clear();
+            RoundNumber++;
             hasOffered = false;
             HasEnded = false;
             foreach (var p in Records) p.ResetRound();

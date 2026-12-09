@@ -7,13 +7,6 @@ namespace BattleShrimpPlus
 {
     internal static class BattlePatches
     {
-        // ロビーやオンラインでは対戦ルールを適用しない。通信未実装のため接続開始も停止する。
-        internal static bool BlockOnline()
-        {
-            if (!Plugin.Enabled) return true;
-            Plugin.Log.LogWarning("Online play is disabled in this offline prototype. Disable the plugin to play online.");
-            return false;
-        }
         internal static void EnterLobby(object __instance) => Plugin.Clear(__instance);
         internal static void ResetRound(object __instance)
         {
@@ -95,30 +88,43 @@ namespace BattleShrimpPlus
         private static readonly Key[] ShieldKeys = {Key.F1,Key.F2,Key.F3,Key.F4,Key.F5,Key.F6,Key.F7,Key.F8};
         internal static void Tick(object __instance)
         {
-            if (!Game.Active(__instance) || !Plugin.Buffs || !Game.Call<bool>(__instance,"get_NavInBattle") || Game.Call<bool>(__instance,"get_ResultActive")) return;
-            var state = Plugin.State(__instance);
-            float now = Time.time;
+            OnlineBridge.Tick(__instance);
+            if (!Game.DisplayActive(__instance) || !Plugin.Buffs) return;
+            bool authority = Game.Active(__instance);
+            var state = authority ? Plugin.State(__instance) : OnlineBridge.RemoteState;
+            if (state == null) return;
+            if (authority)
+            {
+                var entered = Game.Entered(__instance).Select(Game.Id).ToArray();
+                state.Pending.IntersectWith(entered);
+            }
+            if (!Game.Call<bool>(__instance,"get_NavInBattle") || Game.Call<bool>(__instance,"get_ResultActive")) return;
             foreach (var p in Game.Entered(__instance).Where(p => Game.Get<bool>(p,"alive")))
             {
                 int id = Game.Id(p);
                 if (!state.Participants.Contains(id) || state.Records[id].Shield == 0) continue;
-                bool pressed = Keyboard.current != null && Keyboard.current[ShieldKeys[id]].wasPressedThisFrame;
-                if (Game.Get<bool>(p,"cpu")) pressed = BulletPatches.ThreatNearby(__instance,p);
-                if (pressed) state.Records[id].Activate(now);
+                bool cpu = Game.Get<bool>(p,"cpu");
+                bool local = Game.Get<int>(p,"localIndex") >= 0;
+                if (!local && !cpu) continue;
+                var pad = local ? Game.Call<object>(__instance,"PadOf",p) as Gamepad : null;
+                bool pressed = local && ((Keyboard.current != null && Keyboard.current[ShieldKeys[id]].wasPressedThisFrame) ||
+                    (pad != null && pad.rightStickButton.wasPressedThisFrame));
+                if (cpu) pressed = authority && BulletPatches.ThreatNearby(__instance,p);
+                if (pressed) OnlineBridge.Submit(__instance,id,WireAction.Shield);
             }
         }
         internal static void Draw(object __instance)
         {
-            if (!Game.Active(__instance)) return;
-            var state = Plugin.State(__instance);
-            if (state.Participants.Count == 0) return;
+            if (!Game.DisplayActive(__instance)) return;
+            var state = Game.Active(__instance) ? Plugin.State(__instance) : OnlineBridge.RemoteState;
+            if (state == null || state.Participants.Count == 0) return;
             // 元の結果画面と独立したIMGUIパネル。レイアウトは実機で調整する。
             bool result = Game.Call<bool>(__instance,"get_ResultActive");
             bool champion = Game.Get<bool>(__instance,"_champion");
             if (!result && !Plugin.Buffs && !Plugin.Teams) return;
             float width = Mathf.Min(340f,Screen.width-16f);
             GUILayout.BeginArea(new Rect(8,8,width,Mathf.Max(100,Screen.height-16)),GUI.skin.box);
-            GUILayout.Label("BATTLE SHRIMP PLUS / LOCAL");
+            GUILayout.Label(Game.Call<bool>(__instance,"get_NetActive") ? "BATTLE SHRIMP PLUS / ROOM" : "BATTLE SHRIMP PLUS / LOCAL");
             if (result && champion)
             {
                 int winner = Game.Get<int>(__instance,"_roundWinner");
@@ -134,13 +140,13 @@ namespace BattleShrimpPlus
             }
             if (result && !champion)
             {
-                foreach (int id in state.Pending.OrderBy(i=>i).ToArray())
+                foreach (int id in state.Pending.OrderBy(i=>i).Where(i=>OnlineBridge.IsLocal(__instance,i)).ToArray())
                 {
                     GUILayout.Label($"P{id+1}: Choose one upgrade");
                     GUILayout.BeginHorizontal();
-                    if (GUILayout.Button("Range +15%")) state.Choose(id,Buff.Range);
-                    if (GUILayout.Button("Size +10%")) state.Choose(id,Buff.Size);
-                    if (GUILayout.Button("Shield")) state.Choose(id,Buff.Shield);
+                    if (GUILayout.Button("Range +15%")) OnlineBridge.Submit(__instance,id,WireAction.Range);
+                    if (GUILayout.Button("Size +10%")) OnlineBridge.Submit(__instance,id,WireAction.Size);
+                    if (GUILayout.Button("Shield")) OnlineBridge.Submit(__instance,id,WireAction.UpgradeShield);
                     GUILayout.EndHorizontal();
                 }
             }

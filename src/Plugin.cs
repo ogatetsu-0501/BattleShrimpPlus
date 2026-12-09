@@ -16,7 +16,7 @@ namespace BattleShrimpPlus
     {
         public const string Id = "local.battleshrimp.plus";
         private const string ExpectedHash = "8b8f95f463e531ec0c17bf28d1da5a563bdd84ac13e59593f6ec7fc1d7cd2a8c";
-        internal static bool Enabled, Teams, Eight, Buffs;
+        internal static bool Enabled, Teams, Eight, Buffs, Online;
         internal static int ManualArea;
         internal static int[] Assignment;
         internal static ManualLogSource Log;
@@ -41,6 +41,7 @@ namespace BattleShrimpPlus
                 }
                 Teams = Config.Bind("Rules","Teams",false,"Enable team battle").Value;
                 Eight = Config.Bind("Experimental","EightPlayers",false,"Unverified 8-slot experiment; offline only").Value;
+                Online = Config.Bind("Experimental","PrivateOnline",false,"Experimental room-code / invite play; all participants must enable the same configuration").Value;
                 Buffs = Config.Bind("Rules","LoserBuffs",true,"Enable loser upgrades").Value;
                 ManualArea = Config.Bind("Rules","AreaMultiplier",0,"0=auto, or 1/2/4/8").Value;
                 Assignment = Config.Bind("Rules","TeamAssignment","0,1,0,1,0,1,0,1","Team ID per slot; 0..7").Value.Split(',').Select(int.Parse).ToArray();
@@ -49,7 +50,7 @@ namespace BattleShrimpPlus
                 Game.Type = AccessTools.TypeByName("Platformer2D.QuadShrimpBattleGame") ?? throw new TypeLoadException("QuadShrimpBattleGame");
                 harmony = new Harmony(Id);
                 // 全パッチの適用が成功するまで機能を有効化しない。
-                foreach (var name in new[]{"StartNetHost","StartNetClient","CreateSteamLobbyAndHost","BeginOnlineSearch"}) Patch(name,typeof(BattlePatches),prefix:"BlockOnline");
+                OnlineBridge.Install(this);
                 Patch("EnterLobby",typeof(BattlePatches),prefix:"EnterLobby");
                 Patch("ResetRound",typeof(BattlePatches),prefix:"ResetRound");
                 Patch("PickStagePattern",typeof(BattlePatches),prefix:"ScaleMap");
@@ -84,6 +85,6 @@ namespace BattleShrimpPlus
             HarmonyMethod H(string name) => name == null ? null : new HarmonyMethod(AccessTools.Method(type,name) ?? throw new MissingMethodException(type.FullName,name));
             harmony.Patch(Game.Method(method),H(prefix),H(postfix),H(transpiler));
         }
-        private void OnDestroy() { Enabled = false; harmony?.UnpatchSelf(); }
+        private void OnDestroy() { OnlineBridge.Detach(); Enabled = false; harmony?.UnpatchSelf(); }
     }
 }

@@ -46,7 +46,7 @@ namespace BattleShrimpPlus
                 var field=Game.Field(Game.Type,name);
                 if (field.GetValue(__instance) is Array source && source.Length==4) field.SetValue(__instance,Expand(source,true));
             }
-            foreach(string name in new[]{"KeySets","FallbackColors","CudColors"})
+            foreach(string name in new[]{"FallbackColors","CudColors"})
             {
                 var field=Game.Field(Game.Type,name);
                 if (!(field.GetValue(null) is Array source) || source.Length!=4) continue;
@@ -70,7 +70,9 @@ namespace BattleShrimpPlus
             if (!Plugin.Enabled) return original;
             return original.Concat(Enumerable.Range(original.Length,MatchState.Capacity-original.Length)).ToArray();
         }
-        internal static int Capacity() => Plugin.Enabled ? MatchState.Capacity : 4;
+        internal static int Capacity() => Plugin.Enabled && Plugin.Eight ? MatchState.Capacity : 4;
+        // 生成時のみキー配列を拡張する。実際のキーボード割当には元の4セットを使う。
+        internal static Array BuildKeySets(Array original) => Capacity() == 8 ? Expand(original,true) : original;
         internal static int LastSlot() => Capacity()-1;
         private static bool Store(CodeInstruction i,int index) => index==0 ? i.opcode==OpCodes.Stloc_0 : i.opcode==OpCodes.Stloc_1;
         private static void InsertBefore(List<CodeInstruction> code,int index,params CodeInstruction[] added)
@@ -86,6 +88,10 @@ namespace BattleShrimpPlus
             if(store<1 || bound<store || bound+1>=code.Count || (code[bound+1].opcode!=OpCodes.Blt && code[bound+1].opcode!=OpCodes.Blt_S)) throw new InvalidOperationException("Unexpected BuildPlayers IL");
             code[bound].opcode=OpCodes.Call; code[bound].operand=AccessTools.Method(typeof(EightSlots),nameof(Capacity));
             InsertBefore(code,store,new CodeInstruction(OpCodes.Ldarg_0),new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(EightSlots),nameof(ExpandSpawns))));
+            int keys = code.FindIndex(i => i.opcode == OpCodes.Ldsfld && i.operand is FieldInfo f && f.Name == "KeySets");
+            if (keys < 0) throw new InvalidOperationException("Missing BuildPlayers key array");
+            var keyType = ((FieldInfo)code[keys].operand).FieldType;
+            InsertBefore(code,keys+1,new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(EightSlots),nameof(BuildKeySets))),new CodeInstruction(OpCodes.Castclass,keyType));
             return IlTools.LongBranches(code);
         }
         internal static IEnumerable<CodeInstruction> ResetRound(IEnumerable<CodeInstruction> instructions)

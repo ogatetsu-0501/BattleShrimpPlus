@@ -48,3 +48,22 @@ Check(Math.Abs(MatchState.AreaHalf(8,1)-baseHalf)<0.0001f,"manual map area overr
 var tied = new MatchState();
 tied.Participants.UnionWith(new[]{2,6});
 Check(tied.Leaders().SequenceEqual(new[]{2,6}),"all tied K/D leaders are displayed");
+
+// 通信の識別子、所有枠、破損パケット、タイマー同期の回帰検証。
+var host = new MatchState();
+host.Participants.UnionWith(new[]{0,7});
+host.NewRound();
+host.Offer(0,false,teams);
+var command = new WireCommand(host.MatchId,host.RoundNumber,7,WireAction.UpgradeShield);
+Check(Wire.TryCommand(Wire.Encode(command),out var decoded) && Wire.Authorized(decoded,host,new[]{7}),"valid network command round trip");
+Check(!Wire.Authorized(decoded,host,new[]{0}),"reject command for another player's slot");
+Check(!Wire.Authorized(new WireCommand(Guid.NewGuid(),host.RoundNumber,7,WireAction.Shield),host,new[]{7}),"reject wrong match identity");
+Check(!Wire.TryCommand(new byte[1],out _),"reject truncated network command");
+host.Choose(7,Buff.Shield);
+host.Records[7].Activate(100);
+var packet=Wire.Snapshot(host,100.25f);
+Check(Wire.TrySnapshot(packet,10,out var match,out var round,out var client) && match==host.MatchId && round==host.RoundNumber,"snapshot round trip");
+Check(client.Records[7].Shield==1 && Math.Abs(client.Records[7].ShieldUntil-10.75f)<0.001f && Math.Abs(client.Records[7].ReadyAt-19.75f)<0.001f,"shield timers synchronize relative to local clock");
+Check(!Wire.TrySnapshot(packet.Take(packet.Length-1).ToArray(),10,out _,out _,out _),"reject truncated snapshot");
+host.NewRound();
+Check(!Wire.Authorized(decoded,host,new[]{7}),"reject previous round command");
