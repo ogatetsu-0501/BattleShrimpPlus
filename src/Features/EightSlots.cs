@@ -27,6 +27,7 @@ namespace BattleShrimpPlus
             plugin.Patch("ResetRound",typeof(EightSlots),transpiler:nameof(ResetRound));
             plugin.Patch("SpawnOf",typeof(EightSlots),prefix:nameof(SpawnOf));
             plugin.Patch("BuildRocks",typeof(EightSlots),transpiler:nameof(BuildRocks));
+            plugin.Patch("get_LocalNames",typeof(EightSlots),transpiler:nameof(LocalNames));
         }
         private static Array Expand(Array original,bool repeat)
         {
@@ -44,7 +45,7 @@ namespace BattleShrimpPlus
             foreach(string name in PerPlayerFields)
             {
                 var field=Game.Field(Game.Type,name);
-                if (field.GetValue(__instance) is Array source && source.Length==4) field.SetValue(__instance,Expand(source,true));
+                if (field.GetValue(__instance) is Array source && source.Length==4) field.SetValue(__instance,Expand(source,source.GetType().GetElementType().IsValueType));
             }
             foreach(string name in new[]{"FallbackColors","CudColors"})
             {
@@ -127,14 +128,26 @@ namespace BattleShrimpPlus
             return IlTools.LongBranches(code);
         }
 
+        // 名前保存用配列はゲーム本来の読み込みループがLengthを参照している。
+        internal static IEnumerable<CodeInstruction> LocalNames(IEnumerable<CodeInstruction> instructions)
+        {
+            var code=instructions.ToList();
+            int field=code.FindIndex(i=>i.opcode==OpCodes.Stfld && i.operand is FieldInfo f && f.Name=="_localNames");
+            if(field<2 || code[field-2].opcode!=OpCodes.Ldc_I4_4 || code[field-1].opcode!=OpCodes.Newarr)
+                throw new InvalidOperationException("Unexpected local names array IL");
+            code[field-2].opcode=OpCodes.Call;
+            code[field-2].operand=AccessTools.Method(typeof(EightSlots),nameof(Capacity));
+            return IlTools.LongBranches(code);
+        }
+
         internal static bool SpawnOf(object __instance,int index,float half,ref Vector2 __result)
         {
-            if(!Plugin.Enabled) return true;
-            // 縦横比と円形ステージを考慮して8枠を重ならないよう配置する。
-            float angle=Mathf.PI*(0.25f+index*0.25f);
+            if(!Plugin.Enabled || index<4 || index>=MatchState.Capacity) return true;
+            // 元の四隅は地形生成が参照するため保持し、追加枠のみ辺の中央に置く。
+            float angle=Mathf.PI*0.5f*(index-4);
             bool circle=Game.Call<bool>(__instance,"get_CircleArea");
             float x=Mathf.Cos(angle),y=Mathf.Sin(angle);
-            __result=circle ? new Vector2(x,y)*half*0.66f : new Vector2(x*1.10f,y*0.64f)*half;
+            __result=circle ? new Vector2(x,y)*half*0.66f : new Vector2(x*0.8745f,y*0.45f)*half;
             return false;
         }
     }

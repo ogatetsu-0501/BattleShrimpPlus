@@ -28,13 +28,25 @@ namespace BattleShrimpPlus
             if (!Game.Active(__instance) || !Plugin.Teams) return true;
             if (Game.Call<bool>(__instance,"get_ResultActive")) return false;
             var entered = Game.Entered(__instance).ToArray();
-            if (entered.Select(p => Plugin.Assignment[Game.Id(p)]).Distinct().Count() < 2) return true;
             var state = Plugin.State(__instance);
             if (state.HasEnded) return false;
             foreach (var p in entered) state.Participants.Add(Game.Id(p));
+            if (state.Participants.Select(id => Plugin.Assignment[id]).Distinct().Count() < 2) return true;
             var alive = entered.Where(p => Game.Get<bool>(p,"alive")).Select(Game.Id);
             int? winner = state.ResolveWinner(alive, true, Plugin.Assignment);
             if (winner.HasValue) Game.Call(__instance,"BeginRoundResult",winner.Value);
+            return false;
+        }
+        // 1チームだけで開始すると味方しか存在せず勝敗が成立しない。準備を解除してロビーに留める。
+        internal static bool BeginBattle(object __instance)
+        {
+            if (!Plugin.Enabled || !Plugin.Teams || Game.Get<bool>(__instance,"_challenge") || Game.Get<bool>(__instance,"_trainingLobby")) return true;
+            var entered=Game.Entered(__instance).ToArray();
+            bool hasOpponents=entered.Select(p=>Plugin.Assignment[Game.Id(p)]).Distinct().Count()>=2;
+            if(hasOpponents)return true;
+            foreach(var p in entered)Game.Set(p,"ready",false);
+            Game.Set(__instance,"_battleStartPending",-1f);
+            Plugin.Log.LogWarning("At least two teams must enter the lobby.");
             return false;
         }
         internal static bool TeamScore(object __instance,int winnerIdx)
@@ -98,7 +110,22 @@ namespace BattleShrimpPlus
                 var entered = Game.Entered(__instance).Select(Game.Id).ToArray();
                 state.Pending.IntersectWith(entered);
             }
-            if (!Game.Call<bool>(__instance,"get_NavInBattle") || Game.Call<bool>(__instance,"get_ResultActive")) return;
+            if (Game.Call<bool>(__instance,"get_ResultActive"))
+            {
+                // パッドの十字キーで敗者強化を選択する。マウス操作も併用可能。
+                foreach(var p in Game.Entered(__instance).Where(p=>OnlineBridge.IsLocal(__instance,Game.Id(p))))
+                {
+                    int id=Game.Id(p);
+                    if(!state.Pending.Contains(id))continue;
+                    var pad=Game.Call<object>(__instance,"PadOf",p) as Gamepad;
+                    if(pad==null)continue;
+                    if(pad.dpad.left.wasPressedThisFrame)OnlineBridge.Submit(__instance,id,WireAction.Range);
+                    else if(pad.dpad.up.wasPressedThisFrame)OnlineBridge.Submit(__instance,id,WireAction.Size);
+                    else if(pad.dpad.right.wasPressedThisFrame)OnlineBridge.Submit(__instance,id,WireAction.UpgradeShield);
+                }
+                return;
+            }
+            if (!Game.Call<bool>(__instance,"get_NavInBattle")) return;
             foreach (var p in Game.Entered(__instance).Where(p => Game.Get<bool>(p,"alive")))
             {
                 int id = Game.Id(p);
@@ -113,8 +140,14 @@ namespace BattleShrimpPlus
                 if (pressed) OnlineBridge.Submit(__instance,id,WireAction.Shield);
             }
         }
+        private static Vector2 scroll;
         internal static void Draw(object __instance)
         {
+            if (Plugin.Enabled && Game.Get<bool>(__instance,"_lobby") && !Game.Get<bool>(__instance,"_challengeLobby") && !Game.Get<bool>(__instance,"_trainingLobby") && !Game.Call<bool>(__instance,"get_TitleActive"))
+            {
+                DrawLobbyControls(__instance);
+                return;
+            }
             if (!Game.DisplayActive(__instance)) return;
             var state = Game.Active(__instance) ? Plugin.State(__instance) : OnlineBridge.RemoteState;
             if (state == null || state.Participants.Count == 0) return;
@@ -123,7 +156,10 @@ namespace BattleShrimpPlus
             bool champion = Game.Get<bool>(__instance,"_champion");
             if (!result && !Plugin.Buffs && !Plugin.Teams) return;
             float width = Mathf.Min(340f,Screen.width-16f);
+            var matrix=GUI.matrix;
+            GUI.matrix=Matrix4x4.identity;
             GUILayout.BeginArea(new Rect(8,8,width,Mathf.Max(100,Screen.height-16)),GUI.skin.box);
+            scroll=GUILayout.BeginScrollView(scroll);
             GUILayout.Label(Game.Call<bool>(__instance,"get_NetActive") ? "BATTLE SHRIMP PLUS / ROOM" : "BATTLE SHRIMP PLUS / LOCAL");
             if (result && champion)
             {
@@ -150,7 +186,52 @@ namespace BattleShrimpPlus
                     GUILayout.EndHorizontal();
                 }
             }
+            GUILayout.EndScrollView();
             GUILayout.EndArea();
+            GUI.matrix=matrix;
+        }
+
+        // オフラインのロビーでルールを変更し、8枠目までCPUを追加できる。
+        // オンライン有効時は接続タグと設定を一致させるため設定ファイルで固定する。
+        private static void DrawLobbyControls(object instance)
+        {
+            if (Game.Call<bool>(instance,"get_NetActive") && !Game.Call<bool>(instance,"get_Authority")) return;
+            var matrix=GUI.matrix;
+            GUI.matrix=Matrix4x4.identity;
+            GUILayout.BeginArea(new Rect(8,8,Mathf.Min(300f,Screen.width-16),Mathf.Max(100,Screen.height-16)),GUI.skin.box);
+            GUILayout.Label("BATTLE SHRIMP PLUS / LOBBY");
+            GUILayout.Label("Players: "+Game.Entered(instance).Count()+" / "+EightSlots.Capacity());
+            if(!Plugin.Online)
+            {
+                Plugin.Teams=GUILayout.Toggle(Plugin.Teams,"Team battle");
+                GUILayout.BeginHorizontal();
+                foreach(int area in new[]{0,1,2,4,8})
+                    if(GUILayout.Button(area==0?"Auto":area+"x"))Plugin.ManualArea=area;
+                GUILayout.EndHorizontal();
+            }
+            GUILayout.Label("Area: "+(Plugin.ManualArea==0?"Auto":Plugin.ManualArea+"x"));
+            if(Plugin.Teams && Game.Entered(instance).Select(p=>Plugin.Assignment[Game.Id(p)]).Distinct().Count()<2)
+                GUILayout.Label("Enter at least two different teams.");
+            foreach(var p in Game.Players(instance))
+            {
+                int id=Game.Id(p);
+                if(id<0 || id>=EightSlots.Capacity())continue;
+                GUILayout.BeginHorizontal();
+                GUILayout.Label("P"+(id+1)+(Game.Get<bool>(p,"entered")?" JOINED":" OPEN"));
+                if(Plugin.Teams)
+                {
+                    if(!Plugin.Online && GUILayout.Button("Team "+(Plugin.Assignment[id]+1)))
+                        Plugin.Assignment[id]=(Plugin.Assignment[id]+1)%MatchState.Capacity;
+                    else if(Plugin.Online)GUILayout.Label("T"+(Plugin.Assignment[id]+1));
+                }
+                bool cpu=Game.Get<bool>(p,"cpu");
+                bool entered=Game.Get<bool>(p,"entered");
+                if(!Game.Call<bool>(instance,"get_NetActive") && (cpu || !entered))
+                    if(GUILayout.Button(cpu?"Remove CPU":"Add CPU"))Game.Call(instance,"ToggleCpu",id);
+                GUILayout.EndHorizontal();
+            }
+            GUILayout.EndArea();
+            GUI.matrix=matrix;
         }
     }
 }

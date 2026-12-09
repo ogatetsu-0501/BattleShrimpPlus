@@ -32,7 +32,7 @@ namespace BattleShrimpPlus
         internal static IEnumerable<object> Entered(object g) => Players(g).Where(p => Get<bool>(p,"entered"));
         internal static int Id(object p) => Get<int>(p,"index");
         internal static bool Active(object g) => DisplayActive(g) && Call<bool>(g,"get_Authority");
-        internal static bool DisplayActive(object g) => Plugin.Enabled && !Get<bool>(g,"_challenge") && !Get<bool>(g,"_lobby") && (!Call<bool>(g,"get_NetActive") || (Plugin.Online && OnlineBridge.Ready(g)));
+        internal static bool DisplayActive(object g) => Plugin.Enabled && !Get<bool>(g,"_challenge") && !Get<bool>(g,"_trainingLobby") && !Get<bool>(g,"_diveMode") && !Get<bool>(g,"_lobby") && (!Call<bool>(g,"get_NetActive") || (Plugin.Online && OnlineBridge.Ready(g)));
         internal static Vector2 Position(object p) => Get<Rigidbody2D>(p,"rb").position;
         internal static string Label(object p) => Get<string>(p,"label");
     }

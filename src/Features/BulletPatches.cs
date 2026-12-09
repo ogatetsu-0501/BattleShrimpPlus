@@ -67,6 +67,29 @@ namespace BattleShrimpPlus
             return IlTools.LongBranches(code);
         }
         internal static bool AllyNotSelf(int victim,int owner,object game) => victim!=owner && Game.Active(game) && MatchState.Allies(victim,owner,Plugin.Teams,Plugin.Assignment);
+        // 味方への通常弾ダメージが別経路から呼ばれても二重に防御する。
+        internal static bool FriendlyBullet(object __instance,object p,object b) =>
+            !AllyNotSelf(Game.Id(p),Game.Get<int>(b,"owner"),__instance);
+
+        // CPUのターゲット選択で、元の「自分を除外」にチーム判定を追加する。
+        internal static IEnumerable<CodeInstruction> CpuTarget(IEnumerable<CodeInstruction> instructions)
+        {
+            var code=instructions.ToList();
+            int call=code.FindIndex(i=>i.operand is MethodInfo m && m.Name=="get_ChallengeGangUp");
+            int branch=call-2;
+            if(branch<4 || (code[branch].opcode!=OpCodes.Brfalse && code[branch].opcode!=OpCodes.Brfalse_S) ||
+               !(code[branch-1].operand is FieldInfo alive) || alive.Name!="alive")
+                throw new InvalidOperationException("Unexpected CPU target IL");
+            var load=new CodeInstruction(code[branch-2].opcode,code[branch-2].operand);
+            load.labels.AddRange(code[branch+1].labels);code[branch+1].labels.Clear();
+            code.InsertRange(branch+1,new[]{load,new CodeInstruction(OpCodes.Ldarg_1),new CodeInstruction(OpCodes.Ldarg_0),
+                new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(BulletPatches),nameof(SameTeamPlayers))),
+                new CodeInstruction(OpCodes.Brtrue,code[branch].operand)});
+            return IlTools.LongBranches(code);
+        }
+        internal static bool SameTeamPlayers(object victim,object attacker,object game) =>
+            AllyNotSelf(Game.Id(victim),Game.Id(attacker),game);
+
         internal static bool FriendlyMelee(object __instance,object p,object q) => !AllyNotSelf(Game.Id(q),Game.Id(p),__instance);
         internal static bool SkipPlayer(int victim,int owner,object game) => victim==owner || (Game.Active(game) && MatchState.Allies(victim,owner,Plugin.Teams,Plugin.Assignment));
         internal static bool UrchinOrShield(object game,Vector2 pos,float radius,object bullet)

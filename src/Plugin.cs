@@ -11,7 +11,7 @@ using UnityEngine;
 
 namespace BattleShrimpPlus
 {
-    [BepInPlugin(Id, "Battle Shrimp Plus (offline prototype)", "0.1.0")]
+    [BepInPlugin(Id, "Battle Shrimp Plus (experimental)", "0.2.0")]
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Id = "local.battleshrimp.plus";
@@ -31,7 +31,7 @@ namespace BattleShrimpPlus
             Log = Logger;
             try
             {
-                if (!Config.Bind("General","Enabled",true,"Offline prototype only").Value) return;
+                if (!Config.Bind("General","Enabled",true,"Enable experimental MOD").Value) return;
                 string path = Path.Combine(Paths.GameRootPath,"ShrimpBattle_Data","Managed","Assembly-CSharp.dll");
                 using (var sha = SHA256.Create())
                 using (var file = File.OpenRead(path))
@@ -54,6 +54,7 @@ namespace BattleShrimpPlus
                 Patch("EnterLobby",typeof(BattlePatches),prefix:"EnterLobby");
                 Patch("ResetRound",typeof(BattlePatches),prefix:"ResetRound");
                 Patch("PickStagePattern",typeof(BattlePatches),prefix:"ScaleMap");
+                Patch("BeginBattle",typeof(BattlePatches),prefix:"BeginBattle");
                 Patch("CheckRoundEnd",typeof(BattlePatches),prefix:"CheckRoundEnd");
                 Patch("BeginRoundResult",typeof(BattlePatches),prefix:"TeamScore",postfix:"RoundResult");
                 Patch("UpdateRoundResult",typeof(BattlePatches),prefix:"WaitForChoices");
@@ -65,13 +66,15 @@ namespace BattleShrimpPlus
                 Patch("UpdateIdleMelee",typeof(BulletPatches),transpiler:"FriendlyIndexComparison");
                 Patch("UpdateSwing",typeof(BulletPatches),transpiler:"FriendlyIndexComparison");
                 Patch("Explode",typeof(BulletPatches),transpiler:"Explosion");
+                Patch("HitPlayer",typeof(BulletPatches),prefix:"FriendlyBullet");
+                Patch("CpuInput",typeof(BulletPatches),transpiler:"CpuTarget");
                 Patch("HammerHit",typeof(BulletPatches),prefix:"FriendlyMelee");
                 Patch("RamHit",typeof(BulletPatches),prefix:"FriendlyMelee");
                 Patch("Update",typeof(BattlePatches),prefix:"Tick");
                 Patch("OnGUI",typeof(BattlePatches),postfix:"Draw");
                 if (Eight) EightSlots.Install(this);
                 Enabled = true;
-                Log.LogInfo("BattleShrimpPlus ready (offline prototype). 8 slots: " + Eight);
+                Log.LogInfo("BattleShrimpPlus ready (experimental). 8 slots: " + Eight + "; room sync: " + Online);
             }
             catch (Exception ex)
             {

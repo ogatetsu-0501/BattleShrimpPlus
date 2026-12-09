@@ -50,6 +50,7 @@ namespace BattleShrimpPlus
             plugin.Patch("get_NetBuildTag",typeof(OnlineBridge),postfix:nameof(BuildTag));
             plugin.Patch("OnLobbyList",typeof(OnlineBridge),transpiler:nameof(LobbyCapacity));
             plugin.Patch("QuickMatch",typeof(OnlineBridge),prefix:nameof(AllowCodeSearch));
+            plugin.Patch("get_JoinableMidMatch",typeof(OnlineBridge),postfix:nameof(NoMidMatchJoin));
             plugin.Patch("OnNetworkSpawn",typeof(OnlineBridge),postfix:nameof(Attach));
             plugin.Patch("OnNetworkDespawn",typeof(OnlineBridge),prefix:nameof(Detach));
         }
@@ -62,6 +63,8 @@ namespace BattleShrimpPlus
         internal static bool Ready(object instance) => ReferenceEquals(instance,game) && messaging != null;
         private static bool IsNetwork(object instance) => Game.Call<bool>(instance,"get_NetActive");
 
+        // 試合途中に別人が同じスロットを再利用して戦績・強化を引き継がないようにする。
+        internal static void NoMidMatchJoin(ref bool __result) { if(Plugin.Enabled && Plugin.Online)__result=false; }
         internal static bool BlockPublicSearch() => !Plugin.Enabled;
         internal static bool AllowRoom(bool friendRoom) => !Plugin.Enabled || (Plugin.Online && friendRoom);
         internal static bool AllowHost(object __instance,bool useSteam) =>
