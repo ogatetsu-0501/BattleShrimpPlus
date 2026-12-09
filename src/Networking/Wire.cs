@@ -5,7 +5,7 @@ using System.Collections.Generic;
 
 namespace BattleShrimpPlus
 {
-    public enum WireAction : byte { Range=1, Size=2, UpgradeShield=3, Shield=4 }
+    public enum WireAction : byte { Range=1, Size=2, UpgradeShield=3, Shield=4, BulletSpeed=5, FireRate=6 }
 
     // ホストのラウンド識別子と操作。クライアントは自分の担当枠だけを操作できる。
     public readonly struct WireCommand
@@ -19,10 +19,37 @@ namespace BattleShrimpPlus
 
     public static class Wire
     {
-        public const string Version = "bsp-02";
+        public const string Version = "bsp-03";
         public const int CommandSize = 23;
         public const int MaxPacketSize = 512;
         private const byte CommandTag=1, SnapshotTag=2;
+
+        // 候補の種類を通信する。ボタンの位置やクライアント側の抽選には依存しない。
+        public static WireAction ToAction(Buff buff)
+        {
+            switch (buff)
+            {
+                case Buff.Range: return WireAction.Range;
+                case Buff.Size: return WireAction.Size;
+                case Buff.Shield: return WireAction.UpgradeShield;
+                case Buff.BulletSpeed: return WireAction.BulletSpeed;
+                case Buff.FireRate: return WireAction.FireRate;
+                default: throw new ArgumentOutOfRangeException(nameof(buff));
+            }
+        }
+
+        public static bool TryBuff(WireAction action, out Buff buff)
+        {
+            switch (action)
+            {
+                case WireAction.Range: buff = Buff.Range; return true;
+                case WireAction.Size: buff = Buff.Size; return true;
+                case WireAction.UpgradeShield: buff = Buff.Shield; return true;
+                case WireAction.BulletSpeed: buff = Buff.BulletSpeed; return true;
+                case WireAction.FireRate: buff = Buff.FireRate; return true;
+                default: buff = default; return false;
+            }
+        }
 
         public static byte[] Encode(WireCommand cmd)
         {
@@ -62,6 +89,7 @@ namespace BattleShrimpPlus
                 var r=state.Records[id];
                 writer.Write(state.Participants.Contains(id));writer.Write(state.Pending.Contains(id));
                 writer.Write(r.Kills);writer.Write(r.Deaths);writer.Write(r.Range);writer.Write(r.Size);writer.Write(r.Shield);
+                writer.Write(r.BulletSpeed);writer.Write(r.FireRate);writer.Write(state.OfferMask(id));
                 writer.Write(Math.Max(0,r.ShieldUntil-now));writer.Write(Math.Max(0,r.ReadyAt-now));
             }
             return stream.ToArray();
@@ -70,7 +98,7 @@ namespace BattleShrimpPlus
         public static bool TrySnapshot(byte[] bytes,float now,out Guid match,out int round,out MatchState state)
         {
             match=default;round=0;state=null;
-            const int snapshotSize=21+MatchState.Capacity*30;
+            const int snapshotSize=21+MatchState.Capacity*39;
             if(bytes==null || bytes.Length!=snapshotSize || bytes[0]!=SnapshotTag) return false;
             using var reader=new BinaryReader(new MemoryStream(bytes));
             reader.ReadByte();match=new Guid(reader.ReadBytes(16));round=reader.ReadInt32();
@@ -80,11 +108,14 @@ namespace BattleShrimpPlus
             {
                 bool entered=reader.ReadBoolean(), pending=reader.ReadBoolean();
                 if(entered)parsed.Participants.Add(id);
-                if(pending && entered)parsed.Pending.Add(id);
+                if (pending && !entered) return false;
                 var r=parsed.Records[id];
                 r.Kills=reader.ReadInt32();r.Deaths=reader.ReadInt32();r.Range=reader.ReadInt32();r.Size=reader.ReadInt32();r.Shield=reader.ReadInt32();
+                r.BulletSpeed=reader.ReadInt32();r.FireRate=reader.ReadInt32();
+                byte offerMask=reader.ReadByte();
+                if (pending ? !parsed.RestoreOffer(id,offerMask) : offerMask!=0) return false;
                 float active=reader.ReadSingle(), cooldown=reader.ReadSingle();
-                if(r.Kills<0 || r.Deaths<0 || r.Range<0 || r.Size<0 || r.Shield<0 ||
+                if(r.Kills<0 || r.Deaths<0 || r.Range<0 || r.Size<0 || r.Shield<0 || r.BulletSpeed<0 || r.FireRate<0 ||
                     float.IsNaN(active) || float.IsNaN(cooldown) || active<0 || active>1 || cooldown<0 || cooldown>10) return false;
                 r.ShieldUntil=now+active;r.ReadyAt=now+cooldown;
             }

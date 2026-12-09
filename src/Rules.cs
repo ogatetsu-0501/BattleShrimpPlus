@@ -5,19 +5,36 @@ using System.Linq;
 namespace BattleShrimpPlus
 {
     // Unityに依存しない対戦ルール。テストからも同じ実装を呼び出す。
-    public enum Buff { Range, Size, Shield }
+    public enum Buff { Range, Size, Shield, BulletSpeed, FireRate }
 
     public sealed class PlayerRecord
     {
-        public int Kills, Deaths, Range, Size, Shield;
+        public int Kills, Deaths, Range, Size, Shield, BulletSpeed, FireRate;
         public float ShieldUntil, ReadyAt;
         public double Kd => (double)Kills / Math.Max(Deaths, 1);
         public float RangeMultiplier => 1f + Range * 0.15f;
         public float SizeMultiplier => 1f + Size * 0.10f;
+        public float BulletSpeedMultiplier => 1f + BulletSpeed * 0.10f;
+        public float FireRateMultiplier => 1f + FireRate * 0.10f;
+
+        // CPUの選択と画面表示で共通の強化レベルを使う。
+        public int Level(Buff buff)
+        {
+            switch (buff)
+            {
+                case Buff.Range: return Range;
+                case Buff.Size: return Size;
+                case Buff.Shield: return Shield;
+                case Buff.BulletSpeed: return BulletSpeed;
+                case Buff.FireRate: return FireRate;
+                default: throw new ArgumentOutOfRangeException(nameof(buff));
+            }
+        }
+
         public float ShieldCooldown => Math.Max(2f, 10f * (float)Math.Pow(0.85, Math.Max(0, Shield - 1)));
         public void Upgrade(Buff buff)
         {
-            switch (buff) { case Buff.Range: Range++; break; case Buff.Size: Size++; break; case Buff.Shield: Shield++; break; }
+            switch (buff) { case Buff.Range: Range++; break; case Buff.Size: Size++; break; case Buff.Shield: Shield++; break; case Buff.BulletSpeed: BulletSpeed++; break; case Buff.FireRate: FireRate++; break; }
         }
         public bool Activate(float now)
         {
@@ -38,7 +55,47 @@ namespace BattleShrimpPlus
         public readonly HashSet<int> Participants = new HashSet<int>();
         public Guid MatchId { get; } = Guid.NewGuid();
         public int RoundNumber { get; private set; }
+        public const int OfferCount = 3;
+        private static readonly Buff[] AllBuffs = (Buff[])Enum.GetValues(typeof(Buff));
+        private readonly byte[] offers = new byte[Capacity];
+        private readonly Random random = new Random();
         private bool hasOffered;
+
+        // 5種類から一様に3種類を選ぶ。マスクを保持し、選択画面の再描画で再抽選しない。
+        private static byte DrawOffer(Random rng)
+        {
+            var pool = (Buff[])AllBuffs.Clone();
+            byte mask = 0;
+            for (int i = 0; i < OfferCount; i++)
+            {
+                int j = rng.Next(i, pool.Length);
+                (pool[i], pool[j]) = (pool[j], pool[i]);
+                mask |= (byte)(1 << (int)pool[i]);
+            }
+            return mask;
+        }
+
+        public byte OfferMask(int id) => Valid(id) && Pending.Contains(id) ? offers[id] : (byte)0;
+
+        // 同じ順番で表示・操作するため、候補は定義順に並べる。
+        public Buff[] Options(int id)
+        {
+            byte mask = OfferMask(id);
+            return AllBuffs.Where(buff => (mask & (1 << (int)buff)) != 0).ToArray();
+        }
+
+        // ホストから受け取った候補だけを復元し、不正なマスクを拒否する。
+        public bool RestoreOffer(int id, byte mask)
+        {
+            if (!Valid(id) || !Participants.Contains(id)) return false;
+            int validMask = (1 << AllBuffs.Length) - 1;
+            bool isValid = (mask & ~validMask) == 0 &&
+                AllBuffs.Count(buff => (mask & (1 << (int)buff)) != 0) == OfferCount;
+            if (!isValid) return false;
+            offers[id] = mask;
+            Pending.Add(id);
+            return true;
+        }
         public bool HasEnded { get; private set; }
         public bool Valid(int id) => id >= 0 && id < Capacity;
         // 同チーム判定は味方への弾の透過にも勝敗にも共通で使う。
@@ -51,17 +108,23 @@ namespace BattleShrimpPlus
             if (Valid(killer) && killer != victim && Participants.Contains(killer) && !Allies(victim, killer, teams, assignment)) Records[killer].Kills++;
         }
         // 同じラウンドの結果が再通知されても強化枠を再発行しない。
-        public void Offer(int winner, bool teams, int[] assignment)
+        public void Offer(int winner, bool teams, int[] assignment, Random rng = null)
         {
             if (hasOffered) return;
             hasOffered = true;
             Pending.Clear();
-            foreach (int id in Participants)
-                if (winner < 0 || (id != winner && !Allies(id, winner, teams, assignment))) Pending.Add(id);
+            foreach (int id in Participants.OrderBy(id => id))
+            {
+                bool isLoser = winner < 0 || (id != winner && !Allies(id, winner, teams, assignment));
+                if (Valid(id) && isLoser) RestoreOffer(id, DrawOffer(rng ?? random));
+            }
         }
         public bool Choose(int id, Buff buff)
         {
-            if (!Valid(id) || !Enum.IsDefined(typeof(Buff), buff) || !Pending.Remove(id)) return false;
+            // 候補外を直接送信しても、ホスト側で拒否する。失敗しても選択権は消費しない。
+            if (!Options(id).Contains(buff)) return false;
+            Pending.Remove(id);
+            offers[id] = 0;
             Records[id].Upgrade(buff);
             return true;
         }
@@ -99,6 +162,7 @@ namespace BattleShrimpPlus
         public void NewRound()
         {
             Pending.Clear();
+            Array.Clear(offers, 0, offers.Length);
             DeathsThisRound.Clear();
             RoundNumber++;
             hasOffered = false;

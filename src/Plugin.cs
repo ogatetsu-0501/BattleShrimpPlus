@@ -11,12 +11,12 @@ using UnityEngine;
 
 namespace BattleShrimpPlus
 {
-    [BepInPlugin(Id, "Battle Shrimp Plus (experimental)", "0.2.0")]
+    [BepInPlugin(Id, "Battle Shrimp Plus (experimental)", "0.3.0")]
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Id = "local.battleshrimp.plus";
         private const string ExpectedHash = "8b8f95f463e531ec0c17bf28d1da5a563bdd84ac13e59593f6ec7fc1d7cd2a8c";
-        internal static bool Enabled, Teams, Eight, Buffs, Online;
+        internal static bool Enabled, Teams, Eight, Buffs, Online, Replay;
         internal static int ManualArea;
         internal static int[] Assignment;
         internal static ManualLogSource Log;
@@ -43,6 +43,7 @@ namespace BattleShrimpPlus
                 Eight = Config.Bind("Experimental","EightPlayers",false,"Unverified 8-slot experiment; offline only").Value;
                 Online = Config.Bind("Experimental","PrivateOnline",false,"Experimental room-code / invite play; all participants must enable the same configuration").Value;
                 Buffs = Config.Bind("Rules","LoserBuffs",true,"Enable loser upgrades").Value;
+                Replay = Config.Bind("Rules","KillReplay",true,"Play the original final-kill replay").Value;
                 ManualArea = Config.Bind("Rules","AreaMultiplier",0,"0=auto, or 1/2/4/8").Value;
                 Assignment = Config.Bind("Rules","TeamAssignment","0,1,0,1,0,1,0,1","Team ID per slot; 0..7").Value.Split(',').Select(int.Parse).ToArray();
                 if (Assignment.Length != MatchState.Capacity || Assignment.Any(x => x < 0 || x >= MatchState.Capacity) || (Teams && Assignment.Take(Eight ? 8 : 4).Distinct().Count() < 2)) throw new InvalidOperationException("Invalid team assignment");
@@ -61,6 +62,9 @@ namespace BattleShrimpPlus
                 Patch("EmitStatKill",typeof(BattlePatches),prefix:"Death");
                 Patch("ChipBulletMul",typeof(BattlePatches),postfix:"Size");
                 Patch("ChipDragMul",typeof(BattlePatches),postfix:"Range");
+                Patch("SpawnBullet",typeof(BattlePatches),prefix:"BulletSpeed");
+                Patch("ChipRateMul",typeof(BattlePatches),postfix:"FireRate");
+                if (Replay) ReplayPatches.Install(this);
                 Patch("UpdateBullets",typeof(BulletPatches),transpiler:"Transpile");
                 Patch("FireBeam",typeof(BulletPatches),transpiler:"FriendlyIndexComparison");
                 Patch("UpdateIdleMelee",typeof(BulletPatches),transpiler:"FriendlyIndexComparison");

@@ -14,12 +14,14 @@ Check(state.Records[0].Kills==1 && state.Records[1].Deaths==1,"duplicate kill ig
 state.RecordDeath(2,2,true,teams);state.RecordDeath(3,-1,true,teams);state.RecordDeath(4,0,true,teams);
 Check(state.Records[0].Kills==1 && state.Records[2].Deaths==1 && state.Records[3].Deaths==1 && state.Records[4].Deaths==1,"self/environment/ally death does not award kill");
 state.Offer(0,true,teams);Check(state.Pending.SetEquals(new[]{1,3,5,7}),"losing team receives one choice per player");
-Check(state.Choose(1,Buff.Shield) && !state.Choose(1,Buff.Size),"one buff per round");
-var r=state.Records[1];Check(r.Activate(0) && !r.Activate(9.9f) && r.Activate(10),"10 sec cooldown");
+Check(state.Choose(1,state.Options(1)[0]) && !state.Choose(1,Buff.Size),"one buff per round");
+var r=new PlayerRecord();
+r.Upgrade(Buff.Shield);
+Check(r.Activate(0) && !r.Activate(9.9f) && r.Activate(10),"10 sec cooldown");
 r.Upgrade(Buff.Shield);Check(Math.Abs(r.ShieldCooldown-8.5f)<0.001f,"cooldown upgrade");
 for(int i=0;i<50;i++)r.Upgrade(Buff.Shield);Check(r.ShieldCooldown==2f,"cooldown minimum");
 r.Upgrade(Buff.Range);r.Upgrade(Buff.Size);Check(Math.Abs(r.RangeMultiplier-1.15f)<.001f && Math.Abs(r.SizeMultiplier-1.10f)<.001f,"range and size upgrades");
-state.NewRound();Check(state.Records[1].Shield>0 && state.Records[1].Deaths==1 && state.Pending.Count==0 && state.DeathsThisRound.Count==0,"round reset keeps match stats and upgrades");
+state.NewRound();Check(state.Records[1].Deaths==1 && Enum.GetValues<Buff>().Sum(state.Records[1].Level)==1 && state.Pending.Count==0 && state.DeathsThisRound.Count==0,"round reset keeps match stats and upgrades");
 state.RecordDeath(1,0,true,teams);Check(state.Records[0].Kills==2 && state.Leaders().SequenceEqual(new[]{0}),"match K/D leader");
 state.Offer(-1,false,teams);Check(state.Pending.Count==8,"draw offers all players a buff");
 
@@ -34,13 +36,13 @@ Check(eight.ResolveWinner(new[]{7},false,teams)==7,"last surviving individual wi
 Check(eight.ResolveWinner(new[]{9,-1,7,7},false,teams)==7,"ignore invalid and duplicate survivor IDs");
 Check(eight.TryEndRound() && !eight.TryEndRound(),"round result is idempotent");
 eight.Offer(0,true,teams);
-Check(eight.Choose(7,Buff.Range),"eighth player receives buff");
+Check(eight.Choose(7,eight.Options(7)[0]),"eighth player receives buff");
 eight.Offer(0,true,teams);
 Check(!eight.Choose(7,Buff.Size),"repeated result cannot issue a second buff");
 eight.NewRound();
 Check(eight.TryEndRound(),"next round accepts a new result");
 eight.Offer(0,true,teams);
-Check(eight.Choose(7,Buff.Size),"next round can offer another buff");
+Check(eight.Choose(7,eight.Options(7)[0]),"next round can offer another buff");
 float baseHalf = MatchState.AreaHalf(2,0);
 float largeHalf = MatchState.AreaHalf(8,0);
 Check(Math.Abs(largeHalf*largeHalf/(baseHalf*baseHalf)-8)<0.0001f,"eight player map uses area not linear multiplier");
@@ -59,7 +61,8 @@ Check(Wire.TryCommand(Wire.Encode(command),out var decoded) && Wire.Authorized(d
 Check(!Wire.Authorized(decoded,host,new[]{0}),"reject command for another player's slot");
 Check(!Wire.Authorized(new WireCommand(Guid.NewGuid(),host.RoundNumber,7,WireAction.Shield),host,new[]{7}),"reject wrong match identity");
 Check(!Wire.TryCommand(new byte[1],out _),"reject truncated network command");
-host.Choose(7,Buff.Shield);
+// 通信のタイマー検証用にシールドを含む有効な3択を復元する。
+Check(host.RestoreOffer(7,0b00111) && host.Choose(7,Buff.Shield),"host shield offer selected");
 host.Records[7].Activate(100);
 var packet=Wire.Snapshot(host,100.25f);
 Check(Wire.TrySnapshot(packet,10,out var match,out var round,out var client) && match==host.MatchId && round==host.RoundNumber,"snapshot round trip");
@@ -67,3 +70,57 @@ Check(client.Records[7].Shield==1 && Math.Abs(client.Records[7].ShieldUntil-10.7
 Check(!Wire.TrySnapshot(packet.Take(packet.Length-1).ToArray(),10,out _,out _,out _),"reject truncated snapshot");
 host.NewRound();
 Check(!Wire.Authorized(decoded,host,new[]{7}),"reject previous round command");
+
+
+// 5種類のうち重複なしで3種類。ラウンドの再通知・候補外操作を検証する。
+var draft=new MatchState();
+draft.Participants.UnionWith(new[]{0,1,2,3,4,5,6,7});
+var combinations=new System.Collections.Generic.HashSet<byte>();
+var counts=new int[5];
+var rng=new Random(31415);
+for (int i=0;i<2000;i++)
+{
+    draft.NewRound();
+    draft.Offer(0,false,teams,rng);
+    var options=draft.Options(7);
+    if (options.Length!=3 || options.Distinct().Count()!=3 || draft.Options(0).Length!=0)
+        throw new Exception("invalid randomized offers");
+    combinations.Add(draft.OfferMask(7));
+    foreach(var option in options)counts[(int)option]++;
+}
+Check(combinations.Count==10 && counts.All(n=>n>0),"all ten three-of-five combinations are reachable");
+var before=draft.OfferMask(7);
+draft.Offer(0,false,teams,rng);
+Check(before==draft.OfferMask(7),"repeated result preserves displayed options");
+var missing=Enum.GetValues<Buff>().First(b=>!draft.Options(7).Contains(b));
+Check(!draft.Choose(7,missing) && draft.OfferMask(7)==before,"unoffered buff rejected without consuming choice");
+var selected=draft.Options(7)[1];
+Check(draft.Choose(7,selected) && draft.Records[7].Level(selected)==1 && !draft.Choose(7,selected),"exactly one offered buff applied");
+Check(draft.OfferMask(7)==0 && draft.Options(7).Length==0,"chosen offers cleared");
+Check(!draft.RestoreOffer(7,0b10000011) && !draft.RestoreOffer(7,0b00011) && !draft.RestoreOffer(7,0b01111),"invalid masks rejected");
+draft.NewRound();
+Check(draft.OfferMask(1)==0 && draft.Pending.Count==0,"round reset clears offer masks");
+
+var speedRecord=new PlayerRecord();
+speedRecord.Upgrade(Buff.BulletSpeed);
+speedRecord.Upgrade(Buff.FireRate);
+speedRecord.Upgrade(Buff.FireRate);
+Check(Math.Abs(speedRecord.BulletSpeedMultiplier-1.1f)<0.0001f &&
+      Math.Abs(speedRecord.FireRateMultiplier-1.2f)<0.0001f,"bullet speed and fire rate stack additively");
+Check(Enum.GetValues<Buff>().All(b=>Wire.TryBuff(Wire.ToAction(b),out var restored) && restored==b) &&
+      !Wire.TryBuff(WireAction.Shield,out _),"five buff command mappings distinct from shield activation");
+
+var sync=new MatchState();
+sync.Participants.UnionWith(new[]{0,7});
+sync.NewRound();
+sync.Offer(0,false,teams,new Random(4));
+sync.Records[7].Upgrade(Buff.BulletSpeed);
+sync.Records[7].Upgrade(Buff.FireRate);
+var syncPacket=Wire.Snapshot(sync,20);
+Check(Wire.TrySnapshot(syncPacket,30,out _,out _,out var replica) &&
+      replica.Options(7).SequenceEqual(sync.Options(7)) &&
+      replica.Records[7].BulletSpeed==1 && replica.Records[7].FireRate==1,"host options and new levels round trip");
+// 7番スロットの候補マスクの位置：ヘッダ21 + スロット39*7 + bool2 + int7*4。
+int maskOffset=21+39*7+2+28;
+syncPacket[maskOffset]=0b11111;
+Check(!Wire.TrySnapshot(syncPacket,30,out _,out _,out _),"snapshot rejects invalid offer mask");

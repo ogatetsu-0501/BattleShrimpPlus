@@ -79,7 +79,7 @@ namespace BattleShrimpPlus
         {
             if (!Plugin.Enabled || !Plugin.Online) return;
             __result += "-" + Wire.Version + "-" + EightSlots.Capacity() + "-" +
-                (Plugin.Teams ? "t" : "f") + (Plugin.Buffs ? "b" : "n") + "-" +
+                (Plugin.Teams ? "t" : "f") + (Plugin.Buffs ? "b" : "n") + (Plugin.Replay ? "r" : "n") + "-" +
                 Plugin.ManualArea + "-" + string.Join("",Plugin.Assignment);
         }
 
@@ -173,12 +173,7 @@ namespace BattleShrimpPlus
                 return;
             }
             if(!Game.Call<bool>(instance,"get_ResultActive") || Game.Get<bool>(instance,"_champion"))return;
-            switch(action)
-            {
-                case WireAction.Range: state.Choose(slot,Buff.Range);break;
-                case WireAction.Size: state.Choose(slot,Buff.Size);break;
-                case WireAction.UpgradeShield: state.Choose(slot,Buff.Shield);break;
-            }
+            if (Wire.TryBuff(action,out var buff)) state.Choose(slot,buff);
         }
 
         internal static void Tick(object instance)

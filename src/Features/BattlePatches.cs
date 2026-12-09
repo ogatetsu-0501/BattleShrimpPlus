@@ -73,7 +73,9 @@ namespace BattleShrimpPlus
             {
                 int id = Game.Id(p);
                 var r = state.Records[id];
-                var buff = new[]{(Buff.Range,r.Range),(Buff.Size,r.Size),(Buff.Shield,r.Shield)}.OrderBy(x=>x.Item2).First().Item1;
+                var options = state.Options(id);
+                if (!options.Any()) continue;
+                var buff = options.OrderBy(r.Level).First();
                 state.Choose(id,buff);
             }
         }
@@ -97,6 +99,33 @@ namespace BattleShrimpPlus
             // 元の弾の速度減衰式 exp(-drag*dt) を利用する。発射速度自体は変更しない。
             if (Game.Active(__instance)) __result /= Plugin.State(__instance).Records[Game.Id(p)].RangeMultiplier;
         }
+        // 弾速は弾生成時の速度ベクトルだけを変更する。移動・タックル共通の倍率は触らない。
+        internal static void BulletSpeed(object __instance, object p, ref Vector2 vel)
+        {
+            if (Game.Active(__instance) && Plugin.Buffs)
+                vel *= Plugin.State(__instance).Records[Game.Id(p)].BulletSpeedMultiplier;
+        }
+
+        // 既存のクールダウン減算速度を上げる。リロードやビーム充電の時間は直接変更しない。
+        internal static void FireRate(object __instance, object p, ref float __result)
+        {
+            if (Game.Active(__instance) && Plugin.Buffs)
+                __result *= Plugin.State(__instance).Records[Game.Id(p)].FireRateMultiplier;
+        }
+
+        private static string BuffLabel(Buff buff)
+        {
+            switch (buff)
+            {
+                case Buff.Range: return "Range +15%";
+                case Buff.Size: return "Size +10%";
+                case Buff.Shield: return "Shield";
+                case Buff.BulletSpeed: return "Bullet speed +10%";
+                case Buff.FireRate: return "Fire rate +10%";
+                default: throw new ArgumentOutOfRangeException(nameof(buff));
+            }
+        }
+
         private static readonly Key[] ShieldKeys = {Key.F1,Key.F2,Key.F3,Key.F4,Key.F5,Key.F6,Key.F7,Key.F8};
         internal static void Tick(object __instance)
         {
@@ -119,9 +148,11 @@ namespace BattleShrimpPlus
                     if(!state.Pending.Contains(id))continue;
                     var pad=Game.Call<object>(__instance,"PadOf",p) as Gamepad;
                     if(pad==null)continue;
-                    if(pad.dpad.left.wasPressedThisFrame)OnlineBridge.Submit(__instance,id,WireAction.Range);
-                    else if(pad.dpad.up.wasPressedThisFrame)OnlineBridge.Submit(__instance,id,WireAction.Size);
-                    else if(pad.dpad.right.wasPressedThisFrame)OnlineBridge.Submit(__instance,id,WireAction.UpgradeShield);
+                    var options = state.Options(id);
+                    if (options.Length != MatchState.OfferCount) continue;
+                    if (pad.dpad.left.wasPressedThisFrame) OnlineBridge.Submit(__instance,id,Wire.ToAction(options[0]));
+                    else if (pad.dpad.up.wasPressedThisFrame) OnlineBridge.Submit(__instance,id,Wire.ToAction(options[1]));
+                    else if (pad.dpad.right.wasPressedThisFrame) OnlineBridge.Submit(__instance,id,Wire.ToAction(options[2]));
                 }
                 return;
             }
@@ -148,7 +179,7 @@ namespace BattleShrimpPlus
                 DrawLobbyControls(__instance);
                 return;
             }
-            if (!Game.DisplayActive(__instance)) return;
+            if (!Game.DisplayActive(__instance) || Game.Call<bool>(__instance,"get_ReplayPlaying")) return;
             var state = Game.Active(__instance) ? Plugin.State(__instance) : OnlineBridge.RemoteState;
             if (state == null || state.Participants.Count == 0) return;
             // 元の結果画面と独立したIMGUIパネル。レイアウトは実機で調整する。
@@ -172,18 +203,21 @@ namespace BattleShrimpPlus
                 var r=state.Records[id];
                 string team = Plugin.Teams ? " T"+(Plugin.Assignment[id]+1) : "";
                 string shield = r.Shield == 0 ? "--" : Time.time < r.ShieldUntil ? "ACTIVE" : Mathf.Max(0,r.ReadyAt-Time.time).ToString("0.0")+"s";
-                GUILayout.Label($"P{id+1}{team}  K/D {r.Kills}/{r.Deaths} ({r.Kd:0.00})" + (Plugin.Buffs ? $"  R{r.Range} B{r.Size} S{r.Shield} [{shield}]" : ""));
+                GUILayout.Label($"P{id+1}{team}  K/D {r.Kills}/{r.Deaths} ({r.Kd:0.00})" + (Plugin.Buffs ? $"  R{r.Range} B{r.Size} S{r.Shield} V{r.BulletSpeed} F{r.FireRate} [{shield}]" : ""));
             }
             if (result && !champion)
             {
                 foreach (int id in state.Pending.OrderBy(i=>i).Where(i=>OnlineBridge.IsLocal(__instance,i)).ToArray())
                 {
                     GUILayout.Label($"P{id+1}: Choose one upgrade");
-                    GUILayout.BeginHorizontal();
-                    if (GUILayout.Button("Range +15%")) OnlineBridge.Submit(__instance,id,WireAction.Range);
-                    if (GUILayout.Button("Size +10%")) OnlineBridge.Submit(__instance,id,WireAction.Size);
-                    if (GUILayout.Button("Shield")) OnlineBridge.Submit(__instance,id,WireAction.UpgradeShield);
-                    GUILayout.EndHorizontal();
+                    var options = state.Options(id);
+                    string[] directions = { "Left", "Up", "Right" };
+                    for (int i = 0; i < options.Length; i++)
+                    {
+                        Buff buff = options[i];
+                        if (GUILayout.Button(directions[i] + ": " + BuffLabel(buff)))
+                            OnlineBridge.Submit(__instance,id,Wire.ToAction(buff));
+                    }
                 }
             }
             GUILayout.EndScrollView();
