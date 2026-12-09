@@ -36,6 +36,8 @@ namespace BattleShrimpPlus
         public readonly HashSet<int> Pending = new HashSet<int>();
         public readonly HashSet<int> DeathsThisRound = new HashSet<int>();
         public readonly HashSet<int> Participants = new HashSet<int>();
+        private bool hasOffered;
+        public bool HasEnded { get; private set; }
         public bool Valid(int id) => id >= 0 && id < Capacity;
         // 同チーム判定は味方への弾の透過にも勝敗にも共通で使う。
         public static bool Allies(int a, int b, bool teams, int[] assignment) => teams && a >= 0 && b >= 0 && a < assignment.Length && b < assignment.Length && assignment[a] == assignment[b];
@@ -46,8 +48,11 @@ namespace BattleShrimpPlus
             Records[victim].Deaths++;
             if (Valid(killer) && killer != victim && Participants.Contains(killer) && !Allies(victim, killer, teams, assignment)) Records[killer].Kills++;
         }
+        // 同じラウンドの結果が再通知されても強化枠を再発行しない。
         public void Offer(int winner, bool teams, int[] assignment)
         {
+            if (hasOffered) return;
+            hasOffered = true;
             Pending.Clear();
             foreach (int id in Participants)
                 if (winner < 0 || (id != winner && !Allies(id, winner, teams, assignment))) Pending.Add(id);
@@ -64,6 +69,38 @@ namespace BattleShrimpPlus
             double best = Participants.Max(id => Records[id].Kd);
             return Participants.Where(id => Math.Abs(Records[id].Kd - best) < 1e-9).OrderBy(id => id).ToArray();
         }
-        public void NewRound() { Pending.Clear(); DeathsThisRound.Clear(); foreach (var p in Records) p.ResetRound(); }
+        // 生存する陣営が1つ以下になったら決着。-1は引き分け。
+        // 代表スロットは常に最小IDを選び、入力順に依存させない。
+        public int? ResolveWinner(IEnumerable<int> alive, bool teams, int[] assignment)
+        {
+            var live = alive.Where(id => Valid(id) && Participants.Contains(id)).Distinct().OrderBy(id => id).ToArray();
+            if (live.Length == 0) return -1;
+            if (teams && live.Select(id => assignment[id]).Distinct().Count() == 1) return live[0];
+            return live.Length == 1 ? live[0] : (int?)null;
+        }
+
+        // ラウンド勝敗の通知が重複しても勝利点を二重に加算しない。
+        public bool TryEndRound()
+        {
+            if (HasEnded) return false;
+            HasEnded = true;
+            return true;
+        }
+
+        public static float AreaHalf(int players, int manualArea)
+        {
+            const float baseHalf = 3.06f * 0.7f;
+            float area = manualArea == 0 ? Area(players) : manualArea;
+            return baseHalf * (float)Math.Sqrt(area);
+        }
+
+        public void NewRound()
+        {
+            Pending.Clear();
+            DeathsThisRound.Clear();
+            hasOffered = false;
+            HasEnded = false;
+            foreach (var p in Records) p.ResetRound();
+        }
     }
 }

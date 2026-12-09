@@ -28,8 +28,7 @@ namespace BattleShrimpPlus
             int count = Game.Entered(__instance).Count();
             if (count < 2) return;
             // 2人用のバニラ面積を基準に、縦横は面積倍率の平方根だけ拡張する。
-            float factor = Plugin.ManualArea == 0 ? MatchState.Area(count) : Plugin.ManualArea;
-            Game.Set(__instance,"_areaHalf",3.06f * 0.7f * Mathf.Sqrt(factor));
+            Game.Set(__instance,"_areaHalf",MatchState.AreaHalf(count, Plugin.ManualArea));
         }
         internal static bool CheckRoundEnd(object __instance)
         {
@@ -37,14 +36,19 @@ namespace BattleShrimpPlus
             if (Game.Call<bool>(__instance,"get_ResultActive")) return false;
             var entered = Game.Entered(__instance).ToArray();
             if (entered.Select(p => Plugin.Assignment[Game.Id(p)]).Distinct().Count() < 2) return true;
-            var live = entered.Where(p => Game.Get<bool>(p,"alive")).ToArray();
-            var groups = live.GroupBy(p => Plugin.Assignment[Game.Id(p)]).ToArray();
-            if (groups.Length <= 1) Game.Call(__instance,"BeginRoundResult",live.Length == 0 ? -1 : Game.Id(live[0]));
+            var state = Plugin.State(__instance);
+            if (state.HasEnded) return false;
+            foreach (var p in entered) state.Participants.Add(Game.Id(p));
+            var alive = entered.Where(p => Game.Get<bool>(p,"alive")).Select(Game.Id);
+            int? winner = state.ResolveWinner(alive, true, Plugin.Assignment);
+            if (winner.HasValue) Game.Call(__instance,"BeginRoundResult",winner.Value);
             return false;
         }
-        internal static void TeamScore(object __instance,int winnerIdx)
+        internal static bool TeamScore(object __instance,int winnerIdx)
         {
-            if (!Game.Active(__instance) || !Plugin.Teams || winnerIdx < 0) return;
+            if (!Game.Active(__instance)) return true;
+            if (!Plugin.State(__instance).TryEndRound()) return false;
+            if (!Plugin.Teams || winnerIdx < 0) return true;
             int[] wins = Game.Get<int[]>(__instance,"_roundWins");
             // オリジナルの処理が代表者の1勝を加算する前に、ほかの味方の勝数も同じにする。
             foreach (var p in Game.Entered(__instance))
@@ -52,6 +56,7 @@ namespace BattleShrimpPlus
                 int id = Game.Id(p);
                 if (id != winnerIdx && MatchState.Allies(id,winnerIdx,true,Plugin.Assignment)) wins[id]++;
             }
+            return true;
         }
         internal static void RoundResult(object __instance,int winnerIdx)
         {
@@ -90,7 +95,7 @@ namespace BattleShrimpPlus
         private static readonly Key[] ShieldKeys = {Key.F1,Key.F2,Key.F3,Key.F4,Key.F5,Key.F6,Key.F7,Key.F8};
         internal static void Tick(object __instance)
         {
-            if (!Game.Active(__instance) || !Plugin.Buffs || !Game.Call<bool>(__instance,"get_NavInBattle")) return;
+            if (!Game.Active(__instance) || !Plugin.Buffs || !Game.Call<bool>(__instance,"get_NavInBattle") || Game.Call<bool>(__instance,"get_ResultActive")) return;
             var state = Plugin.State(__instance);
             float now = Time.time;
             foreach (var p in Game.Entered(__instance).Where(p => Game.Get<bool>(p,"alive")))

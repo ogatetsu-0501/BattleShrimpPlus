@@ -26,6 +26,7 @@ namespace BattleShrimpPlus
             plugin.Patch("BuildPlayers",typeof(EightSlots),prefix:nameof(PrepareArrays),transpiler:nameof(BuildPlayers));
             plugin.Patch("ResetRound",typeof(EightSlots),transpiler:nameof(ResetRound));
             plugin.Patch("SpawnOf",typeof(EightSlots),prefix:nameof(SpawnOf));
+            plugin.Patch("BuildRocks",typeof(EightSlots),transpiler:nameof(BuildRocks));
         }
         private static Array Expand(Array original,bool repeat)
         {
@@ -98,6 +99,28 @@ namespace BattleShrimpPlus
             InsertBefore(code,init+1,new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(EightSlots),nameof(ExpandSpawnOrder))));
             return IlTools.LongBranches(code);
         }
+        // 地形生成で使うスポーン除外領域も8枠にする。
+        // 実際のILにある spawns フィールドへの代入と、その直後のループを限定して変更する。
+        internal static IEnumerable<CodeInstruction> BuildRocks(IEnumerable<CodeInstruction> instructions)
+        {
+            var code = instructions.ToList();
+            int allocation = code.FindIndex(i => i.operand is FieldInfo f && f.Name == "spawns" && i.opcode == OpCodes.Stfld);
+            if (allocation < 2 || code[allocation-2].opcode != OpCodes.Ldc_I4_4 ||
+                code[allocation-1].opcode != OpCodes.Newarr || !Equals(code[allocation-1].operand, typeof(Vector2)))
+                throw new InvalidOperationException("Unexpected rock spawn array IL");
+            int loop = code.FindIndex(allocation+1, i => i.opcode == OpCodes.Ldc_I4_4);
+            if (loop < 0 || loop+1 >= code.Count ||
+                (code[loop+1].opcode != OpCodes.Blt && code[loop+1].opcode != OpCodes.Blt_S))
+                throw new InvalidOperationException("Unexpected rock spawn loop IL");
+            var capacity = AccessTools.Method(typeof(EightSlots), nameof(Capacity));
+            foreach (int i in new[]{allocation-2, loop})
+            {
+                code[i].opcode = OpCodes.Call;
+                code[i].operand = capacity;
+            }
+            return IlTools.LongBranches(code);
+        }
+
         internal static bool SpawnOf(object __instance,int index,float half,ref Vector2 __result)
         {
             if(!Plugin.Enabled) return true;
