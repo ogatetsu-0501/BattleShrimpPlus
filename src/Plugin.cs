@@ -11,18 +11,34 @@ using UnityEngine;
 
 namespace BattleShrimpPlus
 {
-    [BepInPlugin(Id, "Battle Shrimp Plus (experimental)", "0.3.0")]
+    [BepInPlugin(Id, "Battle Shrimp Plus (experimental)", "0.4.0")]
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Id = "local.battleshrimp.plus";
         private const string ExpectedHash = "8b8f95f463e531ec0c17bf28d1da5a563bdd84ac13e59593f6ec7fc1d7cd2a8c";
-        internal static bool Enabled, Teams, Eight, Buffs, Online, Replay;
-        internal static int ManualArea;
-        internal static int[] Assignment;
+        internal static bool Enabled;
+        internal static ModSettings Settings { get; private set; }
+        internal static SettingsStore Store { get; private set; }
+        internal static bool Teams => Settings.Teams;
+        internal static bool Eight => Settings.Eight;
+        internal static bool Buffs => Settings.Buffs;
+        internal static bool Online => Settings.Online;
+        internal static bool Replay => Settings.Replay;
+        internal static bool ShowKd => Settings.ShowKd;
+        internal static int ManualArea => Settings.ManualArea;
+        internal static int[] Assignment => Settings.Assignment;
+        internal static BuffTuning Tuning => Settings.Tuning;
+
+        // 接続方式・人数は起動時にパッチが確定する。対戦中やオンライン接続中は適用しない。
+        internal static void ApplyOfflineSettings(object instance, ModSettings settings)
+        {
+            Settings = settings.Copy();
+            Clear(instance);
+        }
         internal static ManualLogSource Log;
         private Harmony harmony;
         private static readonly ConditionalWeakTable<object,MatchState> States = new ConditionalWeakTable<object,MatchState>();
-        internal static MatchState State(object g) => States.GetValue(g,_ => new MatchState());
+        internal static MatchState State(object g) => States.GetValue(g,_ => new MatchState(Tuning));
         internal static void Clear(object g) => States.Remove(g);
 
         // ゲームの版を固定し、異なるDLLには一切パッチを当てない。
@@ -39,15 +55,8 @@ namespace BattleShrimpPlus
                     string actual = BitConverter.ToString(sha.ComputeHash(file)).Replace("-","").ToLowerInvariant();
                     if (actual != ExpectedHash) throw new InvalidOperationException("Unsupported game DLL: " + actual);
                 }
-                Teams = Config.Bind("Rules","Teams",false,"Enable team battle").Value;
-                Eight = Config.Bind("Experimental","EightPlayers",false,"Unverified 8-slot experiment; offline only").Value;
-                Online = Config.Bind("Experimental","PrivateOnline",false,"Experimental room-code / invite play; all participants must enable the same configuration").Value;
-                Buffs = Config.Bind("Rules","LoserBuffs",true,"Enable loser upgrades").Value;
-                Replay = Config.Bind("Rules","KillReplay",true,"Play the original final-kill replay").Value;
-                ManualArea = Config.Bind("Rules","AreaMultiplier",0,"0=auto, or 1/2/4/8").Value;
-                Assignment = Config.Bind("Rules","TeamAssignment","0,1,0,1,0,1,0,1","Team ID per slot; 0..7").Value.Split(',').Select(int.Parse).ToArray();
-                if (Assignment.Length != MatchState.Capacity || Assignment.Any(x => x < 0 || x >= MatchState.Capacity) || (Teams && Assignment.Take(Eight ? 8 : 4).Distinct().Count() < 2)) throw new InvalidOperationException("Invalid team assignment");
-                if (!new[]{0,1,2,4,8}.Contains(ManualArea)) throw new InvalidOperationException("Invalid area multiplier");
+                Store = new SettingsStore(Config);
+                Settings = Store.Load();
                 Game.Type = AccessTools.TypeByName("Platformer2D.QuadShrimpBattleGame") ?? throw new TypeLoadException("QuadShrimpBattleGame");
                 harmony = new Harmony(Id);
                 // 全パッチの適用が成功するまで機能を有効化しない。
@@ -64,7 +73,7 @@ namespace BattleShrimpPlus
                 Patch("ChipDragMul",typeof(BattlePatches),postfix:"Range");
                 Patch("SpawnBullet",typeof(BattlePatches),prefix:"BulletSpeed");
                 Patch("ChipRateMul",typeof(BattlePatches),postfix:"FireRate");
-                if (Replay) ReplayPatches.Install(this);
+                ReplayPatches.Install(this); // ON/OFFをロビーで切り替えられるよう常時パッチを登録する。
                 Patch("UpdateBullets",typeof(BulletPatches),transpiler:"Transpile");
                 Patch("FireBeam",typeof(BulletPatches),transpiler:"FriendlyIndexComparison");
                 Patch("UpdateIdleMelee",typeof(BulletPatches),transpiler:"FriendlyIndexComparison");

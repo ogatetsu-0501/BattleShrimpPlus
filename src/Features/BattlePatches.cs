@@ -92,12 +92,12 @@ namespace BattleShrimpPlus
         }
         internal static void Size(object __instance,object p,ref float __result)
         {
-            if (Game.Active(__instance)) __result *= Plugin.State(__instance).Records[Game.Id(p)].SizeMultiplier;
+            if (Game.Active(__instance) && Plugin.Buffs) __result *= Plugin.State(__instance).Records[Game.Id(p)].SizeMultiplier;
         }
         internal static void Range(object __instance,object p,ref float __result)
         {
             // 元の弾の速度減衰式 exp(-drag*dt) を利用する。発射速度自体は変更しない。
-            if (Game.Active(__instance)) __result /= Plugin.State(__instance).Records[Game.Id(p)].RangeMultiplier;
+            if (Game.Active(__instance) && Plugin.Buffs) __result /= Plugin.State(__instance).Records[Game.Id(p)].RangeMultiplier;
         }
         // 弾速は弾生成時の速度ベクトルだけを変更する。移動・タックル共通の倍率は触らない。
         internal static void BulletSpeed(object __instance, object p, ref Vector2 vel)
@@ -117,11 +117,11 @@ namespace BattleShrimpPlus
         {
             switch (buff)
             {
-                case Buff.Range: return "Range +15%";
-                case Buff.Size: return "Size +10%";
+                case Buff.Range: return $"Range +{Plugin.Tuning.RangePercent}%";
+                case Buff.Size: return $"Size +{Plugin.Tuning.SizePercent}%";
                 case Buff.Shield: return "Shield";
-                case Buff.BulletSpeed: return "Bullet speed +10%";
-                case Buff.FireRate: return "Fire rate +10%";
+                case Buff.BulletSpeed: return $"Bullet speed +{Plugin.Tuning.BulletSpeedPercent}%";
+                case Buff.FireRate: return $"Fire rate +{Plugin.Tuning.FireRatePercent}%";
                 default: throw new ArgumentOutOfRangeException(nameof(buff));
             }
         }
@@ -129,6 +129,7 @@ namespace BattleShrimpPlus
         private static readonly Key[] ShieldKeys = {Key.F1,Key.F2,Key.F3,Key.F4,Key.F5,Key.F6,Key.F7,Key.F8};
         internal static void Tick(object __instance)
         {
+            SettingsMenu.Tick(__instance);
             OnlineBridge.Tick(__instance);
             if (!Game.DisplayActive(__instance) || !Plugin.Buffs) return;
             bool authority = Game.Active(__instance);
@@ -153,6 +154,7 @@ namespace BattleShrimpPlus
                     if (pad.dpad.left.wasPressedThisFrame) OnlineBridge.Submit(__instance,id,Wire.ToAction(options[0]));
                     else if (pad.dpad.up.wasPressedThisFrame) OnlineBridge.Submit(__instance,id,Wire.ToAction(options[1]));
                     else if (pad.dpad.right.wasPressedThisFrame) OnlineBridge.Submit(__instance,id,Wire.ToAction(options[2]));
+                    else if (pad.dpad.down.wasPressedThisFrame) OnlineBridge.Submit(__instance,id,WireAction.SkipBuff);
                 }
                 return;
             }
@@ -174,6 +176,7 @@ namespace BattleShrimpPlus
         private static Vector2 scroll;
         internal static void Draw(object __instance)
         {
+            if (SettingsMenu.Draw(__instance)) return;
             if (Plugin.Enabled && Game.Get<bool>(__instance,"_lobby") && !Game.Get<bool>(__instance,"_challengeLobby") && !Game.Get<bool>(__instance,"_trainingLobby") && !Game.Call<bool>(__instance,"get_TitleActive"))
             {
                 DrawLobbyControls(__instance);
@@ -196,14 +199,15 @@ namespace BattleShrimpPlus
             {
                 int winner = Game.Get<int>(__instance,"_roundWinner");
                 if (Plugin.Teams && winner >= 0) GUILayout.Label("WINNER: TEAM " + (Plugin.Assignment[winner]+1));
-                GUILayout.Label("BEST K/D: " + string.Join(", ",state.Leaders().Select(i=>"P"+(i+1)+" "+state.Records[i].Kd.ToString("0.00"))));
+                if (Plugin.ShowKd) GUILayout.Label("BEST K/D: " + string.Join(", ",state.Leaders().Select(i=>"P"+(i+1)+" "+state.Records[i].Kd.ToString("0.00"))));
             }
             foreach (int id in state.Participants.OrderBy(i=>i))
             {
                 var r=state.Records[id];
                 string team = Plugin.Teams ? " T"+(Plugin.Assignment[id]+1) : "";
                 string shield = r.Shield == 0 ? "--" : Time.time < r.ShieldUntil ? "ACTIVE" : Mathf.Max(0,r.ReadyAt-Time.time).ToString("0.0")+"s";
-                GUILayout.Label($"P{id+1}{team}  K/D {r.Kills}/{r.Deaths} ({r.Kd:0.00})" + (Plugin.Buffs ? $"  R{r.Range} B{r.Size} S{r.Shield} V{r.BulletSpeed} F{r.FireRate} [{shield}]" : ""));
+                string kd = Plugin.ShowKd ? $"  K/D {r.Kills}/{r.Deaths} ({r.Kd:0.00})" : "";
+                GUILayout.Label($"P{id+1}{team}{kd}" + (Plugin.Buffs ? $"  R{r.Range} B{r.Size} S{r.Shield} V{r.BulletSpeed} F{r.FireRate} [{shield}]" : ""));
             }
             if (result && !champion)
             {
@@ -218,6 +222,7 @@ namespace BattleShrimpPlus
                         if (GUILayout.Button(directions[i] + ": " + BuffLabel(buff)))
                             OnlineBridge.Submit(__instance,id,Wire.ToAction(buff));
                     }
+                    if (GUILayout.Button("Down: Skip / No upgrade")) OnlineBridge.Submit(__instance,id,WireAction.SkipBuff);
                 }
             }
             GUILayout.EndScrollView();
@@ -235,14 +240,7 @@ namespace BattleShrimpPlus
             GUILayout.BeginArea(new Rect(8,8,Mathf.Min(300f,Screen.width-16),Mathf.Max(100,Screen.height-16)),GUI.skin.box);
             GUILayout.Label("BATTLE SHRIMP PLUS / LOBBY");
             GUILayout.Label("Players: "+Game.Entered(instance).Count()+" / "+EightSlots.Capacity());
-            if(!Plugin.Online)
-            {
-                Plugin.Teams=GUILayout.Toggle(Plugin.Teams,"Team battle");
-                GUILayout.BeginHorizontal();
-                foreach(int area in new[]{0,1,2,4,8})
-                    if(GUILayout.Button(area==0?"Auto":area+"x"))Plugin.ManualArea=area;
-                GUILayout.EndHorizontal();
-            }
+            // ルールの編集は保存付きMODメニューに集約する。
             GUILayout.Label("Area: "+(Plugin.ManualArea==0?"Auto":Plugin.ManualArea+"x"));
             if(Plugin.Teams && Game.Entered(instance).Select(p=>Plugin.Assignment[Game.Id(p)]).Distinct().Count()<2)
                 GUILayout.Label("Enter at least two different teams.");
@@ -254,9 +252,7 @@ namespace BattleShrimpPlus
                 GUILayout.Label("P"+(id+1)+(Game.Get<bool>(p,"entered")?" JOINED":" OPEN"));
                 if(Plugin.Teams)
                 {
-                    if(!Plugin.Online && GUILayout.Button("Team "+(Plugin.Assignment[id]+1)))
-                        Plugin.Assignment[id]=(Plugin.Assignment[id]+1)%MatchState.Capacity;
-                    else if(Plugin.Online)GUILayout.Label("T"+(Plugin.Assignment[id]+1));
+                    GUILayout.Label("T"+(Plugin.Assignment[id]+1));
                 }
                 bool cpu=Game.Get<bool>(p,"cpu");
                 bool entered=Game.Get<bool>(p,"entered");

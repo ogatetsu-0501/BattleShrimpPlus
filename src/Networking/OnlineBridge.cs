@@ -80,7 +80,7 @@ namespace BattleShrimpPlus
             if (!Plugin.Enabled || !Plugin.Online) return;
             __result += "-" + Wire.Version + "-" + EightSlots.Capacity() + "-" +
                 (Plugin.Teams ? "t" : "f") + (Plugin.Buffs ? "b" : "n") + (Plugin.Replay ? "r" : "n") + "-" +
-                Plugin.ManualArea + "-" + string.Join("",Plugin.Assignment);
+                Plugin.ManualArea + "-" + string.Join("",Plugin.Assignment) + "-" + Plugin.Tuning.CompatibilityKey;
         }
 
         // 4を一括置換せず、Steamの作成上限・満員判定だけを識別して変更する。
@@ -173,7 +173,8 @@ namespace BattleShrimpPlus
                 return;
             }
             if(!Game.Call<bool>(instance,"get_ResultActive") || Game.Get<bool>(instance,"_champion"))return;
-            if (Wire.TryBuff(action,out var buff)) state.Choose(slot,buff);
+            if (action == WireAction.SkipBuff) state.Skip(slot);
+            else if (Wire.TryBuff(action,out var buff)) state.Choose(slot,buff);
         }
 
         internal static void Tick(object instance)
@@ -220,7 +221,7 @@ namespace BattleShrimpPlus
                     var state=Plugin.State(game);
                     if(Wire.Authorized(cmd,state,owned.Cast<int>()))Apply(game,state,cmd.Slot,cmd.Action);
                 }
-                else if(sender==ServerId && Wire.TrySnapshot(bytes,Time.time,out var match,out var round,out var state))
+                else if(sender==ServerId && Wire.TrySnapshot(bytes,Time.time,out var match,out var round,out var state,Plugin.Tuning))
                 {
                     remoteMatch=match;remoteRound=round;RemoteState=state;
                 }

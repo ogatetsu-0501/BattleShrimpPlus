@@ -5,7 +5,7 @@ using System.Collections.Generic;
 
 namespace BattleShrimpPlus
 {
-    public enum WireAction : byte { Range=1, Size=2, UpgradeShield=3, Shield=4, BulletSpeed=5, FireRate=6 }
+    public enum WireAction : byte { Range=1, Size=2, UpgradeShield=3, Shield=4, BulletSpeed=5, FireRate=6, SkipBuff=7 }
 
     // ホストのラウンド識別子と操作。クライアントは自分の担当枠だけを操作できる。
     public readonly struct WireCommand
@@ -19,7 +19,7 @@ namespace BattleShrimpPlus
 
     public static class Wire
     {
-        public const string Version = "bsp-03";
+        public const string Version = "bsp-04";
         public const int CommandSize = 23;
         public const int MaxPacketSize = 512;
         private const byte CommandTag=1, SnapshotTag=2;
@@ -95,7 +95,7 @@ namespace BattleShrimpPlus
             return stream.ToArray();
         }
 
-        public static bool TrySnapshot(byte[] bytes,float now,out Guid match,out int round,out MatchState state)
+        public static bool TrySnapshot(byte[] bytes,float now,out Guid match,out int round,out MatchState state,BuffTuning tuning=null)
         {
             match=default;round=0;state=null;
             const int snapshotSize=21+MatchState.Capacity*39;
@@ -103,7 +103,7 @@ namespace BattleShrimpPlus
             using var reader=new BinaryReader(new MemoryStream(bytes));
             reader.ReadByte();match=new Guid(reader.ReadBytes(16));round=reader.ReadInt32();
             if(round<0) return false;
-            var parsed=new MatchState();
+            var parsed=new MatchState(tuning);
             for(int id=0;id<MatchState.Capacity;id++)
             {
                 bool entered=reader.ReadBoolean(), pending=reader.ReadBoolean();
@@ -116,7 +116,7 @@ namespace BattleShrimpPlus
                 if (pending ? !parsed.RestoreOffer(id,offerMask) : offerMask!=0) return false;
                 float active=reader.ReadSingle(), cooldown=reader.ReadSingle();
                 if(r.Kills<0 || r.Deaths<0 || r.Range<0 || r.Size<0 || r.Shield<0 || r.BulletSpeed<0 || r.FireRate<0 ||
-                    float.IsNaN(active) || float.IsNaN(cooldown) || active<0 || active>1 || cooldown<0 || cooldown>10) return false;
+                    float.IsNaN(active) || float.IsNaN(cooldown) || active<0 || active>parsed.Tuning.ShieldDuration+0.001f || cooldown<0 || cooldown>parsed.Tuning.ShieldBaseCooldown+0.001f) return false;
                 r.ShieldUntil=now+active;r.ReadyAt=now+cooldown;
             }
             state=parsed;return true;

@@ -124,3 +124,47 @@ Check(Wire.TrySnapshot(syncPacket,30,out _,out _,out var replica) &&
 int maskOffset=21+39*7+2+28;
 syncPacket[maskOffset]=0b11111;
 Check(!Wire.TrySnapshot(syncPacket,30,out _,out _,out _),"snapshot rejects invalid offer mask");
+
+
+// 辞退は強化レベルを変更せず、候補を消費して待機を解除する。
+var skipState=new MatchState();
+skipState.Participants.UnionWith(new[]{0,7});
+skipState.NewRound();
+skipState.Offer(0,false,teams,new Random(8));
+Check(!skipState.Skip(0) && !skipState.Skip(-1),"skip rejects winner and invalid player");
+Check(skipState.Skip(7) && skipState.Pending.Count==0 && skipState.Options(7).Length==0,"skip consumes offer and releases round wait");
+Check(Enum.GetValues<Buff>().Sum(skipState.Records[7].Level)==0,"skip grants no upgrade");
+Check(!skipState.Skip(7) && !skipState.Choose(7,Buff.Range),"cannot skip or choose twice");
+skipState.Offer(0,false,teams);
+Check(!skipState.Pending.Contains(7),"duplicate result cannot restore skipped offer");
+skipState.NewRound();skipState.Offer(0,false,teams);
+Check(skipState.Pending.Contains(7),"next round offers after a skip");
+var skipCommand=new WireCommand(skipState.MatchId,skipState.RoundNumber,7,WireAction.SkipBuff);
+Check(Wire.TryCommand(Wire.Encode(skipCommand),out var skipDecoded) && Wire.Authorized(skipDecoded,skipState,new[]{7}) &&
+    !Wire.Authorized(skipDecoded,skipState,new[]{0}) && !Wire.TryBuff(skipDecoded.Action,out _),"skip wire action is slot-authorized and distinct");
+
+// 設定変更後の倍率、シールド時間、同期値の上限を実際のルールで検証する。
+var tuning=new BuffTuning(range:25,size:20,bulletSpeed:30,fireRate:40,duration:25,cooldown:150,reduction:20,minimum:30,radius:60);
+var custom=new MatchState(tuning);
+var tuned=custom.Records[7];
+foreach(var buff in Enum.GetValues<Buff>())tuned.Upgrade(buff);
+Check(Math.Abs(tuned.RangeMultiplier-1.25f)<.0001f && Math.Abs(tuned.SizeMultiplier-1.2f)<.0001f &&
+    Math.Abs(tuned.BulletSpeedMultiplier-1.3f)<.0001f && Math.Abs(tuned.FireRateMultiplier-1.4f)<.0001f,"custom buff percentages applied");
+Check(tuned.Activate(100) && Math.Abs(tuned.ShieldUntil-102.5f)<.0001f &&
+    Math.Abs(tuned.ReadyAt-115)<.0001f,"custom shield duration and cooldown applied");
+tuned.Upgrade(Buff.Shield);
+Check(Math.Abs(tuned.ShieldCooldown-12f)<.0001f,"custom cooldown reduction applied");
+for(int i=0;i<50;i++)tuned.Upgrade(Buff.Shield);
+Check(tuned.ShieldCooldown==3f && Math.Abs(custom.Tuning.ShieldRadius-.6f)<.0001f,"custom minimum cooldown and radius applied");
+custom.Participants.Add(7);
+var customPacket=Wire.Snapshot(custom,100);
+Check(Wire.TrySnapshot(customPacket,50,out _,out _,out var customReplica,tuning) &&
+    Math.Abs(customReplica.Records[7].ReadyAt-65)<.0001f,"custom shield snapshot accepted with same settings");
+Check(!Wire.TrySnapshot(customPacket,50,out _,out _,out _),"default timer bounds reject incompatible snapshot");
+Check(tuning.CompatibilityKey!=BuffTuning.Default.CompatibilityKey && new BuffTuning(range:25,size:20,bulletSpeed:30,fireRate:40,duration:25,cooldown:150,reduction:20,minimum:30,radius:60).CompatibilityKey==tuning.CompatibilityKey,"configuration compatibility key is deterministic");
+bool rejected=false;
+try { _=new BuffTuning(cooldown:10,minimum:20); } catch(ArgumentOutOfRangeException) { rejected=true; }
+Check(rejected,"invalid minimum cooldown rejected");
+var overlapping=new PlayerRecord(new BuffTuning(duration:30,cooldown:10,minimum:10));
+overlapping.Upgrade(Buff.Shield);
+Check(overlapping.Activate(1) && !overlapping.Activate(2) && overlapping.Activate(4),"shield cannot reactivate while still active");

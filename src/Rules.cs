@@ -7,15 +7,60 @@ namespace BattleShrimpPlus
     // Unityに依存しない対戦ルール。テストからも同じ実装を呼び出す。
     public enum Buff { Range, Size, Shield, BulletSpeed, FireRate }
 
+    // 対戦開始時に固定する強化設定。整数を使い、設定照合と計算の丸めを安定させる。
+    public sealed class BuffTuning
+    {
+        public static readonly BuffTuning Default = new BuffTuning();
+        public int RangePercent { get; }
+        public int SizePercent { get; }
+        public int BulletSpeedPercent { get; }
+        public int FireRatePercent { get; }
+        public int ShieldDurationTenths { get; }
+        public int ShieldCooldownTenths { get; }
+        public int ShieldReductionPercent { get; }
+        public int ShieldMinCooldownTenths { get; }
+        public int ShieldRadiusHundredths { get; }
+        public float ShieldDuration => ShieldDurationTenths / 10f;
+        public float ShieldBaseCooldown => ShieldCooldownTenths / 10f;
+        public float ShieldMinCooldown => ShieldMinCooldownTenths / 10f;
+        public float ShieldRadius => ShieldRadiusHundredths / 100f;
+
+        public BuffTuning(int range=15, int size=10, int bulletSpeed=10, int fireRate=10,
+            int duration=10, int cooldown=100, int reduction=15, int minimum=20, int radius=35)
+        {
+            RangePercent=Bound(range,0,100,nameof(range));
+            SizePercent=Bound(size,0,100,nameof(size));
+            BulletSpeedPercent=Bound(bulletSpeed,0,100,nameof(bulletSpeed));
+            FireRatePercent=Bound(fireRate,0,100,nameof(fireRate));
+            ShieldDurationTenths=Bound(duration,1,100,nameof(duration));
+            ShieldCooldownTenths=Bound(cooldown,1,600,nameof(cooldown));
+            ShieldReductionPercent=Bound(reduction,0,90,nameof(reduction));
+            ShieldMinCooldownTenths=Bound(minimum,1,cooldown,nameof(minimum));
+            ShieldRadiusHundredths=Bound(radius,10,200,nameof(radius));
+        }
+
+        private static int Bound(int value,int min,int max,string name)
+        {
+            if(value<min || value>max) throw new ArgumentOutOfRangeException(name);
+            return value;
+        }
+
+        // 全参加者で同じ値になる通信互換性タグ。
+        public string CompatibilityKey => FormattableString.Invariant(
+            $"{RangePercent}-{SizePercent}-{BulletSpeedPercent}-{FireRatePercent}-{ShieldDurationTenths}-{ShieldCooldownTenths}-{ShieldReductionPercent}-{ShieldMinCooldownTenths}-{ShieldRadiusHundredths}");
+    }
+
     public sealed class PlayerRecord
     {
+        private readonly BuffTuning tuning;
+        public PlayerRecord(BuffTuning tuning = null) { this.tuning = tuning ?? BuffTuning.Default; }
         public int Kills, Deaths, Range, Size, Shield, BulletSpeed, FireRate;
         public float ShieldUntil, ReadyAt;
         public double Kd => (double)Kills / Math.Max(Deaths, 1);
-        public float RangeMultiplier => 1f + Range * 0.15f;
-        public float SizeMultiplier => 1f + Size * 0.10f;
-        public float BulletSpeedMultiplier => 1f + BulletSpeed * 0.10f;
-        public float FireRateMultiplier => 1f + FireRate * 0.10f;
+        public float RangeMultiplier => 1f + Range * (tuning.RangePercent / 100f);
+        public float SizeMultiplier => 1f + Size * (tuning.SizePercent / 100f);
+        public float BulletSpeedMultiplier => 1f + BulletSpeed * (tuning.BulletSpeedPercent / 100f);
+        public float FireRateMultiplier => 1f + FireRate * (tuning.FireRatePercent / 100f);
 
         // CPUの選択と画面表示で共通の強化レベルを使う。
         public int Level(Buff buff)
@@ -31,15 +76,15 @@ namespace BattleShrimpPlus
             }
         }
 
-        public float ShieldCooldown => Math.Max(2f, 10f * (float)Math.Pow(0.85, Math.Max(0, Shield - 1)));
+        public float ShieldCooldown => Math.Max(tuning.ShieldMinCooldown, tuning.ShieldBaseCooldown * (float)Math.Pow(1 - tuning.ShieldReductionPercent / 100.0, Math.Max(0, Shield - 1)));
         public void Upgrade(Buff buff)
         {
             switch (buff) { case Buff.Range: Range++; break; case Buff.Size: Size++; break; case Buff.Shield: Shield++; break; case Buff.BulletSpeed: BulletSpeed++; break; case Buff.FireRate: FireRate++; break; }
         }
         public bool Activate(float now)
         {
-            if (Shield == 0 || now < ReadyAt) return false;
-            ShieldUntil = now + 1f;
+            if (Shield == 0 || now < ReadyAt || now < ShieldUntil) return false;
+            ShieldUntil = now + tuning.ShieldDuration;
             ReadyAt = now + ShieldCooldown;
             return true;
         }
@@ -49,7 +94,13 @@ namespace BattleShrimpPlus
     public sealed class MatchState
     {
         public const int Capacity = 8;
-        public readonly PlayerRecord[] Records = Enumerable.Range(0, Capacity).Select(_ => new PlayerRecord()).ToArray();
+        public BuffTuning Tuning { get; }
+        public readonly PlayerRecord[] Records;
+        public MatchState(BuffTuning tuning = null)
+        {
+            Tuning = tuning ?? BuffTuning.Default;
+            Records = Enumerable.Range(0, Capacity).Select(_ => new PlayerRecord(Tuning)).ToArray();
+        }
         public readonly HashSet<int> Pending = new HashSet<int>();
         public readonly HashSet<int> DeathsThisRound = new HashSet<int>();
         public readonly HashSet<int> Participants = new HashSet<int>();
@@ -123,9 +174,16 @@ namespace BattleShrimpPlus
         {
             // 候補外を直接送信しても、ホスト側で拒否する。失敗しても選択権は消費しない。
             if (!Options(id).Contains(buff)) return false;
-            Pending.Remove(id);
-            offers[id] = 0;
+            Skip(id);
             Records[id].Upgrade(buff);
+            return true;
+        }
+
+        // 辞退は提示された選択権だけを消費する。勝者や確定済みの枠は操作できない。
+        public bool Skip(int id)
+        {
+            if (!Valid(id) || !Pending.Remove(id)) return false;
+            offers[id] = 0;
             return true;
         }
         public int[] Leaders()

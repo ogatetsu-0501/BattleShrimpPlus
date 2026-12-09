@@ -104,7 +104,7 @@ namespace BattleShrimpPlus
                     int id=Game.Id(p);
                     if (!Game.Get<bool>(p,"alive") || SkipPlayer(id,owner,game) || Time.time>=state.Records[id].ShieldUntil) continue;
                     // ウニと同じ弾消滅フローを利用するが、実体を生成しないため接触ダメージも発生しない。
-                    if (DistanceToSegment(Game.Position(p),prev,pos)<=0.35f+radius)
+                    if (DistanceToSegment(Game.Position(p),prev,pos)<=state.Tuning.ShieldRadius+radius)
                     {
                         // 防御した弾の爆発・閃光も無効化する。通常のウニは元の処理を維持する。
                         Game.Set(bullet,"blast",0f);Game.Set(bullet,"flash",0f);
