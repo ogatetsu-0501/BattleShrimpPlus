@@ -50,7 +50,7 @@ namespace BattleShrimpPlus
             try
             {
                 draft.Validate();
-                bool restart=Plugin.Online || draft.Online || Plugin.Eight!=draft.Eight;
+                bool restart=Plugin.Online || draft.Online || Plugin.PlayerCapacity!=draft.PlayerCapacity;
                 Plugin.Store.Save(draft);
                 if(!restart) Plugin.ApplyOfflineSettings(instance,draft);
                 notice=restart ? "Saved. Restart the game to apply these settings." : "Saved and applied.";
@@ -97,7 +97,7 @@ namespace BattleShrimpPlus
                     }
                     finally { GUILayout.EndScrollView(); }
                     GUILayout.Label("Changes are applied only after saving. Match settings are locked during play.");
-                    if(Plugin.Online || draft.Online || Plugin.Eight!=draft.Eight)
+                    if(Plugin.Online || draft.Online || Plugin.PlayerCapacity!=draft.PlayerCapacity)
                         GUILayout.Label("Restart required to apply this configuration.");
                     if(!string.IsNullOrEmpty(notice)) GUILayout.Label(notice);
                     GUILayout.BeginHorizontal();
@@ -116,8 +116,8 @@ namespace BattleShrimpPlus
         {
             GUILayout.Label("Player slots");
             GUILayout.BeginHorizontal();
-            if(GUILayout.Toggle(!draft.Eight,"4 slots","Button")) draft.Eight=false;
-            if(GUILayout.Toggle(draft.Eight,"8 slots (restart)","Button")) draft.Eight=true;
+            foreach(int capacity in new[]{4,6,8,10})
+                if(GUILayout.Toggle(draft.PlayerCapacity==capacity,capacity+" slots","Button")) draft.PlayerCapacity=capacity;
             GUILayout.EndHorizontal();
             draft.Online=GUILayout.Toggle(draft.Online,"Private online (restart; matching settings required)");
             draft.Teams=GUILayout.Toggle(draft.Teams,"Team battle");
@@ -129,11 +129,8 @@ namespace BattleShrimpPlus
                 if(GUILayout.Toggle(draft.ManualArea==area,area==0?"Auto":area+"x","Button")) draft.ManualArea=area;
             GUILayout.EndHorizontal();
             if(!draft.Teams) return;
-            GUILayout.Label("Team assignment (click to cycle)");
-            int capacity=draft.Eight ? MatchState.Capacity : 4;
-            for(int id=0;id<capacity;id++)
-                if(GUILayout.Button("P"+(id+1)+"  /  Team "+(draft.Assignment[id]+1)))
-                    draft.Assignment[id]=(draft.Assignment[id]+1)%capacity;
+            GUILayout.Label("Two balanced random teams at match start.");
+            GUILayout.Label("An odd number of players gets one CPU if a free slot is available.");
         }
 
         private static void DrawBuffs()

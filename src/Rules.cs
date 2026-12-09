@@ -91,11 +91,80 @@ namespace BattleShrimpPlus
         public void ResetRound() { ShieldUntil = 0f; ReadyAt = 0f; }
     }
 
+    // 参加している枠だけを対象に、2チームを均等に抽選する。
+    public static class TeamDraft
+    {
+        public const int Unassigned = -1;
+        public const int TeamCount = 2;
+        public static bool IsCapacity(int value) => value == 4 || value == 6 || value == 8 || value == 10;
+
+        // 奇数なら予約されていない空き枠を1つ選ぶ。偶数なら追加しない。
+        public static int? PickCpuSlot(IEnumerable<int> entered, IEnumerable<int> available, int capacity)
+        {
+            if (!IsCapacity(capacity)) throw new ArgumentOutOfRangeException(nameof(capacity));
+            var ids = entered.Distinct().ToArray();
+            if (ids.Length == 0 || ids.Length % TeamCount == 0) return null;
+            return available.Where(id => id >= 0 && id < capacity && !ids.Contains(id))
+                .Distinct().OrderBy(id => id).Select(id => (int?)id).FirstOrDefault();
+        }
+
+        // Fisher–Yatesで全ての均等な組み合わせを等確率にする。
+        public static int[] Create(IEnumerable<int> entered, Random rng)
+        {
+            var slots = entered.ToArray();
+            bool valid = slots.Length >= TeamCount && slots.Length <= MatchState.Capacity &&
+                slots.Length % TeamCount == 0 && slots.Distinct().Count() == slots.Length &&
+                slots.All(id => id >= 0 && id < MatchState.Capacity);
+            if (!valid) throw new ArgumentException("An even number of distinct entered slots is required.", nameof(entered));
+            for (int i = slots.Length - 1; i > 0; i--)
+            {
+                int j = rng.Next(i + 1);
+                (slots[i], slots[j]) = (slots[j], slots[i]);
+            }
+            var result = Enumerable.Repeat(Unassigned, MatchState.Capacity).ToArray();
+            for (int i = 0; i < slots.Length; i++)
+                result[slots[i]] = i < slots.Length / TeamCount ? 0 : 1;
+            return result;
+        }
+
+        // 個人戦・試合開始前の未割当も正当な状態とする。
+        public static bool IsValid(int[] teams, IEnumerable<int> entered)
+        {
+            if (teams.Length != MatchState.Capacity) return false;
+            var ids = new HashSet<int>(entered);
+            if (ids.Any(id => id < 0 || id >= MatchState.Capacity)) return false;
+            if (teams.All(team => team == Unassigned)) return true;
+            if (ids.Count < TeamCount || ids.Count % TeamCount != 0) return false;
+            for (int id = 0; id < teams.Length; id++)
+            {
+                if (ids.Contains(id))
+                {
+                    if (teams[id] < 0 || teams[id] >= TeamCount) return false;
+                }
+                else if (teams[id] != Unassigned) return false;
+            }
+            return teams.Count(team => team == 0) == teams.Count(team => team == 1);
+        }
+    }
+
     public sealed class MatchState
     {
-        public const int Capacity = 8;
+        public const int Capacity = 10;
         public BuffTuning Tuning { get; }
         public readonly PlayerRecord[] Records;
+        public int[] TeamAssignment { get; private set; } =
+            Enumerable.Repeat(TeamDraft.Unassigned, Capacity).ToArray();
+        public int? AutoCpuSlot { get; set; }
+        public int TeamOf(int id) => Valid(id) ? TeamAssignment[id] : TeamDraft.Unassigned;
+        public bool HasTeams => TeamAssignment.Any(team => team >= 0);
+
+        // 編成は試合開始時に一度だけ決め、ラウンド間では保持する。
+        public bool AssignTeams(int[] assignment)
+        {
+            if (HasTeams || !TeamDraft.IsValid(assignment, Participants)) return false;
+            TeamAssignment = (int[])assignment.Clone();
+            return true;
+        }
         public MatchState(BuffTuning tuning = null)
         {
             Tuning = tuning ?? BuffTuning.Default;
@@ -150,7 +219,7 @@ namespace BattleShrimpPlus
         public bool HasEnded { get; private set; }
         public bool Valid(int id) => id >= 0 && id < Capacity;
         // 同チーム判定は味方への弾の透過にも勝敗にも共通で使う。
-        public static bool Allies(int a, int b, bool teams, int[] assignment) => teams && a >= 0 && b >= 0 && a < assignment.Length && b < assignment.Length && assignment[a] == assignment[b];
+        public static bool Allies(int a, int b, bool teams, int[] assignment) => teams && a >= 0 && b >= 0 && a < assignment.Length && b < assignment.Length && assignment[a] >= 0 && assignment[a] == assignment[b];
         public static float Area(int players) => players <= 2 ? 1f : players <= 4 ? 2f : players <= 6 ? 4f : 8f;
         public void RecordDeath(int victim, int killer, bool teams, int[] assignment)
         {

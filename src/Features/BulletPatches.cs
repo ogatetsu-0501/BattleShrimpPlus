@@ -66,7 +66,7 @@ namespace BattleShrimpPlus
             code.InsertRange(index+2,new[]{load,new CodeInstruction(OpCodes.Ldfld,Game.Field(Game.Type.GetNestedType("PlayerState",BindingFlags.Public|BindingFlags.NonPublic),"index")),new CodeInstruction(OpCodes.Ldarg_3),new CodeInstruction(OpCodes.Ldarg_0),new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(BulletPatches),nameof(AllyNotSelf))),new CodeInstruction(OpCodes.Brtrue,code[index+1].operand)});
             return IlTools.LongBranches(code);
         }
-        internal static bool AllyNotSelf(int victim,int owner,object game) => victim!=owner && Game.Active(game) && MatchState.Allies(victim,owner,Plugin.Teams,Plugin.Assignment);
+        internal static bool AllyNotSelf(int victim,int owner,object game) => victim!=owner && Game.Active(game) && MatchState.Allies(victim,owner,Plugin.Teams,Plugin.State(game).TeamAssignment);
         // 味方への通常弾ダメージが別経路から呼ばれても二重に防御する。
         internal static bool FriendlyBullet(object __instance,object p,object b) =>
             !AllyNotSelf(Game.Id(p),Game.Get<int>(b,"owner"),__instance);
@@ -87,11 +87,42 @@ namespace BattleShrimpPlus
                 new CodeInstruction(OpCodes.Brtrue,code[branch].operand)});
             return IlTools.LongBranches(code);
         }
+        // ビーム・弾の回避AIも元の自分除外条件を味方除外に拡張する。
+        internal static IEnumerable<CodeInstruction> CpuThreat(IEnumerable<CodeInstruction> instructions,MethodBase __originalMethod)
+        {
+            var code=instructions.ToList();
+            bool beam=__originalMethod.Name=="CpuIncomingBeam";
+            int count=0;
+            for(int i=3;i<code.Count;i++)
+            {
+                var inst=code[i];
+                bool equality=inst.opcode==OpCodes.Beq || inst.opcode==OpCodes.Beq_S;
+                if(!equality) continue;
+                bool matches=beam
+                    ? code[i-2].opcode==OpCodes.Ldloc_2 && code[i-1].opcode==OpCodes.Ldarg_1
+                    : code[i-3].operand is FieldInfo owner && owner.Name=="owner" &&
+                      code[i-1].operand is FieldInfo index && index.Name=="index";
+                if(!matches) continue;
+                var load=new CodeInstruction(OpCodes.Ldarg_0);
+                load.labels.AddRange(inst.labels);inst.labels.Clear();
+                code.Insert(i,load);
+                var helper=beam ? nameof(SkipPlayerObject) : nameof(SkipPlayer);
+                code.Insert(i+1,new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(BulletPatches),helper)));
+                inst.opcode=OpCodes.Brtrue;
+                i+=2;count++;
+            }
+            if(count!=1) throw new InvalidOperationException("Unexpected CPU threat IL: "+__originalMethod.Name);
+            return IlTools.LongBranches(code);
+        }
+
+        internal static bool SkipPlayerObject(object a,object b,object game) =>
+            ReferenceEquals(a,b) || SameTeamPlayers(a,b,game);
+
         internal static bool SameTeamPlayers(object victim,object attacker,object game) =>
             AllyNotSelf(Game.Id(victim),Game.Id(attacker),game);
 
         internal static bool FriendlyMelee(object __instance,object p,object q) => !AllyNotSelf(Game.Id(q),Game.Id(p),__instance);
-        internal static bool SkipPlayer(int victim,int owner,object game) => victim==owner || (Game.Active(game) && MatchState.Allies(victim,owner,Plugin.Teams,Plugin.Assignment));
+        internal static bool SkipPlayer(int victim,int owner,object game) => victim==owner || (Game.Active(game) && MatchState.Allies(victim,owner,Plugin.Teams,Plugin.State(game).TeamAssignment));
         internal static bool UrchinOrShield(object game,Vector2 pos,float radius,object bullet)
         {
             if (Game.Active(game) && Plugin.Buffs)

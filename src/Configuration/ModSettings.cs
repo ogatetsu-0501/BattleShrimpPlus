@@ -7,26 +7,21 @@ namespace BattleShrimpPlus
     // メニューの編集中データと有効な設定を分離する。
     internal sealed class ModSettings
     {
-        internal bool Teams, Eight, Online;
+        internal bool Teams, Online;
+        internal int PlayerCapacity=4;
         internal bool Buffs=true, Replay=true, ShowKd=true;
         internal int ManualArea;
-        internal int[] Assignment={0,1,0,1,0,1,0,1};
         internal BuffTuning Tuning=BuffTuning.Default;
 
         internal ModSettings Copy()
         {
-            var copy=(ModSettings)MemberwiseClone();
-            copy.Assignment=(int[])Assignment.Clone();
-            return copy;
+            return (ModSettings)MemberwiseClone(); // Tuningは不変オブジェクト。
         }
 
         internal void Validate()
         {
-            int capacity=Eight ? MatchState.Capacity : 4;
-            bool validTeams=Assignment.Length==MatchState.Capacity &&
-                Assignment.All(id=>id>=0 && id<MatchState.Capacity);
-            if (!validTeams || (Teams && Assignment.Take(capacity).Distinct().Count()<2))
-                throw new InvalidOperationException("Select at least two teams.");
+            if (!TeamDraft.IsCapacity(PlayerCapacity))
+                throw new InvalidOperationException("Select 4, 6, 8 or 10 player slots.");
             if (!new[]{0,1,2,4,8}.Contains(ManualArea))
                 throw new InvalidOperationException("Invalid map area.");
         }
@@ -65,14 +60,15 @@ namespace BattleShrimpPlus
         private void Transfer(ModSettings s,bool save)
         {
             s.Teams=TransferValue("Rules","Teams",s.Teams,"Enable team battle",save);
-            s.Eight=TransferValue("Experimental","EightPlayers",s.Eight,"Eight slots; restart required",save);
+            // 旧版の8人フラグを初回だけ移行する。以降は新しい人数設定を使う。
+            bool oldEight=config.Bind("Experimental","EightPlayers",false,"Legacy setting; use player-capacity").Value;
+            int capacity=save ? s.PlayerCapacity : oldEight ? 8 : 4;
+            s.PlayerCapacity=TransferValue("Experimental","player-capacity",capacity,"4/6/8/10 slots; restart required",save);
             s.Online=TransferValue("Experimental","PrivateOnline",s.Online,"Private online rooms; restart required",save);
             s.Buffs=TransferValue("Rules","LoserBuffs",s.Buffs,"Enable loser upgrades",save);
             s.Replay=TransferValue("Rules","KillReplay",s.Replay,"Play final-kill replay",save);
             s.ShowKd=TransferValue("Rules","show-kd",s.ShowKd,"Show K/D in MOD HUD",save);
             s.ManualArea=TransferValue("Rules","AreaMultiplier",s.ManualArea,"0=auto, or 1/2/4/8",save);
-            string teams=TransferValue("Rules","TeamAssignment",string.Join(",",s.Assignment),"Team IDs per slot",save);
-            s.Assignment=teams.Split(',').Select(int.Parse).ToArray();
 
             var t=s.Tuning;
             int range=TransferValue("Buffs","range-percent",t.RangePercent,"Range per level (%)",save);

@@ -78,9 +78,9 @@ namespace BattleShrimpPlus
         internal static void BuildTag(ref string __result)
         {
             if (!Plugin.Enabled || !Plugin.Online) return;
-            __result += "-" + Wire.Version + "-" + EightSlots.Capacity() + "-" +
+            __result += "-" + Wire.Version + "-" + ExtendedSlots.Capacity() + "-" +
                 (Plugin.Teams ? "t" : "f") + (Plugin.Buffs ? "b" : "n") + (Plugin.Replay ? "r" : "n") + "-" +
-                Plugin.ManualArea + "-" + string.Join("",Plugin.Assignment) + "-" + Plugin.Tuning.CompatibilityKey;
+                Plugin.ManualArea + "-" + Plugin.Tuning.CompatibilityKey;
         }
 
         // 4を一括置換せず、Steamの作成上限・満員判定だけを識別して変更する。
@@ -100,7 +100,7 @@ namespace BattleShrimpPlus
             }
             if(index<0 || code[index].opcode!=OpCodes.Ldc_I4_4) throw new InvalidOperationException("Unexpected Steam capacity IL");
             code[index].opcode=OpCodes.Call;
-            code[index].operand=AccessTools.Method(typeof(EightSlots),nameof(EightSlots.Capacity));
+            code[index].operand=AccessTools.Method(typeof(ExtendedSlots),nameof(ExtendedSlots.Capacity));
             return IlTools.LongBranches(code);
         }
 

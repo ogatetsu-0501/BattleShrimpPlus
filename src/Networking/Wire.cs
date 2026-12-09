@@ -19,7 +19,7 @@ namespace BattleShrimpPlus
 
     public static class Wire
     {
-        public const string Version = "bsp-04";
+        public const string Version = "bsp-05";
         public const int CommandSize = 23;
         public const int MaxPacketSize = 512;
         private const byte CommandTag=1, SnapshotTag=2;
@@ -88,6 +88,7 @@ namespace BattleShrimpPlus
             {
                 var r=state.Records[id];
                 writer.Write(state.Participants.Contains(id));writer.Write(state.Pending.Contains(id));
+                writer.Write((sbyte)state.TeamOf(id));
                 writer.Write(r.Kills);writer.Write(r.Deaths);writer.Write(r.Range);writer.Write(r.Size);writer.Write(r.Shield);
                 writer.Write(r.BulletSpeed);writer.Write(r.FireRate);writer.Write(state.OfferMask(id));
                 writer.Write(Math.Max(0,r.ShieldUntil-now));writer.Write(Math.Max(0,r.ReadyAt-now));
@@ -98,15 +99,17 @@ namespace BattleShrimpPlus
         public static bool TrySnapshot(byte[] bytes,float now,out Guid match,out int round,out MatchState state,BuffTuning tuning=null)
         {
             match=default;round=0;state=null;
-            const int snapshotSize=21+MatchState.Capacity*39;
+            const int snapshotSize=21+MatchState.Capacity*40;
             if(bytes==null || bytes.Length!=snapshotSize || bytes[0]!=SnapshotTag) return false;
             using var reader=new BinaryReader(new MemoryStream(bytes));
             reader.ReadByte();match=new Guid(reader.ReadBytes(16));round=reader.ReadInt32();
             if(round<0) return false;
             var parsed=new MatchState(tuning);
+            var teams=new int[MatchState.Capacity];
             for(int id=0;id<MatchState.Capacity;id++)
             {
                 bool entered=reader.ReadBoolean(), pending=reader.ReadBoolean();
+                teams[id]=reader.ReadSByte();
                 if(entered)parsed.Participants.Add(id);
                 if (pending && !entered) return false;
                 var r=parsed.Records[id];
@@ -119,6 +122,7 @@ namespace BattleShrimpPlus
                     float.IsNaN(active) || float.IsNaN(cooldown) || active<0 || active>parsed.Tuning.ShieldDuration+0.001f || cooldown<0 || cooldown>parsed.Tuning.ShieldBaseCooldown+0.001f) return false;
                 r.ShieldUntil=now+active;r.ReadyAt=now+cooldown;
             }
+            if (!parsed.AssignTeams(teams)) return false;
             state=parsed;return true;
         }
     }

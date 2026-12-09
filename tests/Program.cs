@@ -33,7 +33,7 @@ Check(eight.ResolveWinner(new[]{6,4,2},true,teams)==2,"team wins when all oppone
 Check(eight.ResolveWinner(Array.Empty<int>(),true,teams)==-1,"all eliminated is draw");
 Check(!eight.ResolveWinner(new[]{2,4},false,teams).HasValue,"free for all does not use team membership");
 Check(eight.ResolveWinner(new[]{7},false,teams)==7,"last surviving individual wins");
-Check(eight.ResolveWinner(new[]{9,-1,7,7},false,teams)==7,"ignore invalid and duplicate survivor IDs");
+Check(eight.ResolveWinner(new[]{10,-1,7,7},false,teams)==7,"ignore invalid and duplicate survivor IDs");
 Check(eight.TryEndRound() && !eight.TryEndRound(),"round result is idempotent");
 eight.Offer(0,true,teams);
 Check(eight.Choose(7,eight.Options(7)[0]),"eighth player receives buff");
@@ -121,7 +121,7 @@ Check(Wire.TrySnapshot(syncPacket,30,out _,out _,out var replica) &&
       replica.Options(7).SequenceEqual(sync.Options(7)) &&
       replica.Records[7].BulletSpeed==1 && replica.Records[7].FireRate==1,"host options and new levels round trip");
 // 7番スロットの候補マスクの位置：ヘッダ21 + スロット39*7 + bool2 + int7*4。
-int maskOffset=21+39*7+2+28;
+int maskOffset=21+40*7+3+28;
 syncPacket[maskOffset]=0b11111;
 Check(!Wire.TrySnapshot(syncPacket,30,out _,out _,out _),"snapshot rejects invalid offer mask");
 
@@ -168,3 +168,50 @@ Check(rejected,"invalid minimum cooldown rejected");
 var overlapping=new PlayerRecord(new BuffTuning(duration:30,cooldown:10,minimum:10));
 overlapping.Upgrade(Buff.Shield);
 Check(overlapping.Activate(1) && !overlapping.Activate(2) && overlapping.Activate(4),"shield cannot reactivate while still active");
+
+
+// 4/6/8/10枠で、均等なチーム編成・奇数CPU補充・同期・勝敗を検証。
+var teamRng=new Random(505);
+foreach(int capacity in new[]{4,6,8,10})
+{
+    var players=Enumerable.Range(0,capacity).ToArray();
+    var odd=players.Take(capacity-1).ToArray();
+    Check(TeamDraft.IsCapacity(capacity) && TeamDraft.PickCpuSlot(odd,players,capacity)==capacity-1 &&
+        !TeamDraft.PickCpuSlot(players,players,capacity).HasValue,"balanced CPU slot for "+capacity);
+    var composition=new System.Collections.Generic.HashSet<string>();
+    for(int i=0;i<100;i++)
+    {
+        var a=TeamDraft.Create(players,teamRng);
+        if(!TeamDraft.IsValid(a,players) || a.Count(t=>t==0)!=capacity/2 || a.Count(t=>t==1)!=capacity/2)
+            throw new Exception("unbalanced teams");
+        composition.Add(string.Join(",",a));
+    }
+    Check(composition.Count>1,"random balanced teams for "+capacity);
+    var matchState=new MatchState();
+    matchState.Participants.UnionWith(players);
+    var assignment=TeamDraft.Create(players,teamRng);
+    Check(matchState.AssignTeams(assignment) && !matchState.AssignTeams(TeamDraft.Create(players,teamRng)),"assignment locked for "+capacity);
+    var initial=matchState.TeamAssignment.ToArray();
+    var allies=players.Where(id=>initial[id]==0).ToArray();
+    var opponents=players.Where(id=>initial[id]==1).ToArray();
+    Check(MatchState.Allies(allies[0],allies[1],true,initial) &&
+        !MatchState.Allies(allies[0],opponents[0],true,initial) &&
+        !matchState.ResolveWinner(players,true,initial).HasValue &&
+        matchState.ResolveWinner(allies,true,initial)==allies[0],"team targets and elimination for "+capacity);
+    matchState.NewRound();
+    Check(initial.SequenceEqual(matchState.TeamAssignment),"team assignment persists between rounds for "+capacity);
+    var teamPacket=Wire.Snapshot(matchState,0);
+    Check(teamPacket.Length<=Wire.MaxPacketSize && Wire.TrySnapshot(teamPacket,0,out _,out _,out var remote) &&
+        remote.TeamAssignment.SequenceEqual(initial),"host assignment sync for "+capacity);
+}
+Check(!TeamDraft.PickCpuSlot(new[]{0,1,2},Array.Empty<int>(),4).HasValue &&
+    TeamDraft.PickCpuSlot(new[]{0,2,4},new[]{1,3,5},6)==1,"CPU does not use reserved or occupied slots");
+Check(!MatchState.Allies(0,1,true,Enumerable.Repeat(-1,10).ToArray()),"unassigned players are not allies");
+Check(!TeamDraft.IsValid(new[]{0,0,0,1,-1,-1,-1,-1,-1,-1},new[]{0,1,2,3}),"unbalanced host assignment rejected");
+var top=new MatchState();
+top.Participants.UnionWith(Enumerable.Range(0,10));
+top.AssignTeams(TeamDraft.Create(top.Participants,teamRng));
+top.NewRound();
+var topCommand=new WireCommand(top.MatchId,top.RoundNumber,9,WireAction.SkipBuff);
+Check(Wire.TryCommand(Wire.Encode(topCommand),out var decodedTop) &&
+    Wire.Authorized(decodedTop,top,new[]{9}) && !Wire.Authorized(decodedTop,top,new[]{8}),"tenth player network command ownership");

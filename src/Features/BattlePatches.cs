@@ -1,5 +1,7 @@
 using System;
 using System.Linq;
+using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -7,7 +9,39 @@ namespace BattleShrimpPlus
 {
     internal static class BattlePatches
     {
-        internal static void EnterLobby(object __instance) => Plugin.Clear(__instance);
+        // ゲームのロビー復帰後、今回だけ追加したCPUを解除する。
+        // オンラインでは元ゲームが先にCPUを解除する場合があるので状態を確認する。
+        internal static void EnterLobby(object __instance)
+        {
+            var state = Plugin.State(__instance);
+            bool authority = Game.Call<bool>(__instance,"get_Authority");
+            if (Plugin.Enabled && authority && state.AutoCpuSlot.HasValue)
+            {
+                int id = state.AutoCpuSlot.Value;
+                var cpu = Game.Players(__instance).FirstOrDefault(p => Game.Id(p)==id && Game.Get<bool>(p,"cpu"));
+                if (cpu != null)
+                {
+                    Game.Call(__instance,"ToggleCpu",id);
+                    Game.Set(cpu,"netName","");
+                }
+            }
+            Plugin.Clear(__instance);
+        }
+
+        // チーム戦では元ゲームの全枠CPU補充を抑え、必要な1体だけを追加する。
+        internal static bool AllowQuickFill(object __instance) =>
+            !Plugin.Enabled || !Plugin.Teams || Game.Get<bool>(__instance,"_challengeLobby") ||
+            Game.Get<bool>(__instance,"_trainingLobby");
+
+        private static readonly System.Random TeamRandom = new System.Random();
+
+        private static bool RejectStart(object instance,string reason)
+        {
+            foreach(var p in Game.Entered(instance)) Game.Set(p,"ready",false);
+            Game.Set(instance,"_battleStartPending",-1f);
+            Plugin.Log.LogWarning(reason);
+            return false;
+        }
         internal static void ResetRound(object __instance)
         {
             if (!Game.Active(__instance)) return;
@@ -31,35 +65,67 @@ namespace BattleShrimpPlus
             var state = Plugin.State(__instance);
             if (state.HasEnded) return false;
             foreach (var p in entered) state.Participants.Add(Game.Id(p));
-            if (state.Participants.Select(id => Plugin.Assignment[id]).Distinct().Count() < 2) return true;
+            if (!state.HasTeams) return true;
             var alive = entered.Where(p => Game.Get<bool>(p,"alive")).Select(Game.Id);
-            int? winner = state.ResolveWinner(alive, true, Plugin.Assignment);
+            int? winner = state.ResolveWinner(alive, true, state.TeamAssignment);
             if (winner.HasValue) Game.Call(__instance,"BeginRoundResult",winner.Value);
             return false;
         }
-        // 1チームだけで開始すると味方しか存在せず勝敗が成立しない。準備を解除してロビーに留める。
+        // ホスト（ローカルではゲーム自身）が開始直前に編成し、全ラウンドで固定する。
         internal static bool BeginBattle(object __instance)
         {
-            if (!Plugin.Enabled || !Plugin.Teams || Game.Get<bool>(__instance,"_challenge") || Game.Get<bool>(__instance,"_trainingLobby")) return true;
-            var entered=Game.Entered(__instance).ToArray();
-            bool hasOpponents=entered.Select(p=>Plugin.Assignment[Game.Id(p)]).Distinct().Count()>=2;
-            if(hasOpponents)return true;
-            foreach(var p in entered)Game.Set(p,"ready",false);
-            Game.Set(__instance,"_battleStartPending",-1f);
-            Plugin.Log.LogWarning("At least two teams must enter the lobby.");
-            return false;
+            if (!Plugin.Enabled || !Plugin.Teams || Game.Get<bool>(__instance,"_challenge") ||
+                Game.Get<bool>(__instance,"_challengeLobby") || Game.Get<bool>(__instance,"_trainingLobby")) return true;
+            if (!Game.Call<bool>(__instance,"get_Authority")) return true;
+            var state=Plugin.State(__instance);
+            if (state.HasTeams) return true;
+
+            var entered=Game.Entered(__instance).Select(Game.Id).ToArray();
+            if (!entered.Any()) return RejectStart(__instance,"No players entered.");
+            var reserved=new HashSet<int>();
+            if (Game.Call<bool>(__instance,"get_NetActive"))
+            {
+                // 元ゲームのQuickFillCpusと同じ予約枠を除外する。
+                var slots=Game.Get<IDictionary>(__instance,"_clientSlots");
+                foreach(DictionaryEntry pair in slots)
+                    if (pair.Value is IEnumerable owned)
+                        reserved.UnionWith(owned.Cast<int>());
+            }
+            if (entered.Length % TeamDraft.TeamCount != 0)
+            {
+                var free=Game.Players(__instance)
+                    .Where(p=>!Game.Get<bool>(p,"entered") && !Game.Get<bool>(p,"cpu"))
+                    .Select(Game.Id).Where(id=>!reserved.Contains(id));
+                int? cpuSlot=TeamDraft.PickCpuSlot(entered,free,Plugin.PlayerCapacity);
+                if (!cpuSlot.HasValue) return RejectStart(__instance,"No free slot for the balancing CPU.");
+                var cpu=Game.Players(__instance).First(p=>Game.Id(p)==cpuSlot.Value);
+                Game.Set(cpu,"cpuLevel",2);
+                Game.Call(__instance,"ToggleCpu",cpuSlot.Value);
+                if (!Game.Get<bool>(cpu,"cpu") || !Game.Get<bool>(cpu,"entered"))
+                    return RejectStart(__instance,"Failed to add balancing CPU.");
+                Game.Set(cpu,"netName","CPU"+(cpuSlot.Value+1));
+                state.AutoCpuSlot=cpuSlot;
+                entered=Game.Entered(__instance).Select(Game.Id).ToArray();
+            }
+            state.Participants.Clear();
+            state.Participants.UnionWith(entered);
+            var assignment=TeamDraft.Create(entered,TeamRandom);
+            if (!state.AssignTeams(assignment)) return RejectStart(__instance,"Unable to assign balanced teams.");
+            Plugin.Log.LogInfo("Random teams: "+string.Join(",",entered.Select(id=>"P"+(id+1)+"=T"+(state.TeamOf(id)+1))));
+            return true;
         }
         internal static bool TeamScore(object __instance,int winnerIdx)
         {
             if (!Game.Active(__instance)) return true;
-            if (!Plugin.State(__instance).TryEndRound()) return false;
+            var state = Plugin.State(__instance);
+            if (!state.TryEndRound()) return false;
             if (!Plugin.Teams || winnerIdx < 0) return true;
             int[] wins = Game.Get<int[]>(__instance,"_roundWins");
             // オリジナルの処理が代表者の1勝を加算する前に、ほかの味方の勝数も同じにする。
             foreach (var p in Game.Entered(__instance))
             {
                 int id = Game.Id(p);
-                if (id != winnerIdx && MatchState.Allies(id,winnerIdx,true,Plugin.Assignment)) wins[id]++;
+                if (id != winnerIdx && MatchState.Allies(id,winnerIdx,true,state.TeamAssignment)) wins[id]++;
             }
             return true;
         }
@@ -67,7 +133,7 @@ namespace BattleShrimpPlus
         {
             if (!Game.Active(__instance) || !Plugin.Buffs || Game.Get<bool>(__instance,"_champion")) return;
             var state = Plugin.State(__instance);
-            state.Offer(winnerIdx,Plugin.Teams,Plugin.Assignment);
+            state.Offer(winnerIdx,Plugin.Teams,state.TeamAssignment);
             // CPUは現在の強化数が最も少ない項目を自動で選ぶ。
             foreach (var p in Game.Entered(__instance).Where(p => Game.Get<bool>(p,"cpu")))
             {
@@ -88,7 +154,9 @@ namespace BattleShrimpPlus
         }
         internal static void Death(object __instance,object victim,int killer)
         {
-            if (Game.Active(__instance)) Plugin.State(__instance).RecordDeath(Game.Id(victim),killer,Plugin.Teams,Plugin.Assignment);
+            if (!Game.Active(__instance)) return;
+            var state = Plugin.State(__instance);
+            state.RecordDeath(Game.Id(victim),killer,Plugin.Teams,state.TeamAssignment);
         }
         internal static void Size(object __instance,object p,ref float __result)
         {
@@ -126,7 +194,7 @@ namespace BattleShrimpPlus
             }
         }
 
-        private static readonly Key[] ShieldKeys = {Key.F1,Key.F2,Key.F3,Key.F4,Key.F5,Key.F6,Key.F7,Key.F8};
+        private static readonly Key[] ShieldKeys = {Key.F1,Key.F2,Key.F3,Key.F4,Key.F5,Key.F6,Key.F7,Key.F8,Key.F9,Key.F10};
         internal static void Tick(object __instance)
         {
             SettingsMenu.Tick(__instance);
@@ -198,13 +266,13 @@ namespace BattleShrimpPlus
             if (result && champion)
             {
                 int winner = Game.Get<int>(__instance,"_roundWinner");
-                if (Plugin.Teams && winner >= 0) GUILayout.Label("WINNER: TEAM " + (Plugin.Assignment[winner]+1));
+                if (Plugin.Teams && state.TeamOf(winner)>=0) GUILayout.Label("WINNER: TEAM " + (state.TeamOf(winner)+1));
                 if (Plugin.ShowKd) GUILayout.Label("BEST K/D: " + string.Join(", ",state.Leaders().Select(i=>"P"+(i+1)+" "+state.Records[i].Kd.ToString("0.00"))));
             }
             foreach (int id in state.Participants.OrderBy(i=>i))
             {
                 var r=state.Records[id];
-                string team = Plugin.Teams ? " T"+(Plugin.Assignment[id]+1) : "";
+                string team = Plugin.Teams && state.TeamOf(id)>=0 ? " T"+(state.TeamOf(id)+1) : "";
                 string shield = r.Shield == 0 ? "--" : Time.time < r.ShieldUntil ? "ACTIVE" : Mathf.Max(0,r.ReadyAt-Time.time).ToString("0.0")+"s";
                 string kd = Plugin.ShowKd ? $"  K/D {r.Kills}/{r.Deaths} ({r.Kd:0.00})" : "";
                 GUILayout.Label($"P{id+1}{team}{kd}" + (Plugin.Buffs ? $"  R{r.Range} B{r.Size} S{r.Shield} V{r.BulletSpeed} F{r.FireRate} [{shield}]" : ""));
@@ -239,21 +307,17 @@ namespace BattleShrimpPlus
             GUI.matrix=Matrix4x4.identity;
             GUILayout.BeginArea(new Rect(8,8,Mathf.Min(300f,Screen.width-16),Mathf.Max(100,Screen.height-16)),GUI.skin.box);
             GUILayout.Label("BATTLE SHRIMP PLUS / LOBBY");
-            GUILayout.Label("Players: "+Game.Entered(instance).Count()+" / "+EightSlots.Capacity());
+            GUILayout.Label("Players: "+Game.Entered(instance).Count()+" / "+ExtendedSlots.Capacity());
             // ルールの編集は保存付きMODメニューに集約する。
             GUILayout.Label("Area: "+(Plugin.ManualArea==0?"Auto":Plugin.ManualArea+"x"));
-            if(Plugin.Teams && Game.Entered(instance).Select(p=>Plugin.Assignment[Game.Id(p)]).Distinct().Count()<2)
-                GUILayout.Label("Enter at least two different teams.");
+            if(Plugin.Teams)
+                GUILayout.Label("Random balanced teams at start; +1 CPU if odd.");
             foreach(var p in Game.Players(instance))
             {
                 int id=Game.Id(p);
-                if(id<0 || id>=EightSlots.Capacity())continue;
+                if(id<0 || id>=ExtendedSlots.Capacity())continue;
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("P"+(id+1)+(Game.Get<bool>(p,"entered")?" JOINED":" OPEN"));
-                if(Plugin.Teams)
-                {
-                    GUILayout.Label("T"+(Plugin.Assignment[id]+1));
-                }
                 bool cpu=Game.Get<bool>(p,"cpu");
                 bool entered=Game.Get<bool>(p,"entered");
                 if(!Game.Call<bool>(instance,"get_NetActive") && (cpu || !entered))

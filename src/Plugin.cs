@@ -11,7 +11,7 @@ using UnityEngine;
 
 namespace BattleShrimpPlus
 {
-    [BepInPlugin(Id, "Battle Shrimp Plus (experimental)", "0.4.0")]
+    [BepInPlugin(Id, "Battle Shrimp Plus (experimental)", "0.5.0")]
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Id = "local.battleshrimp.plus";
@@ -20,13 +20,12 @@ namespace BattleShrimpPlus
         internal static ModSettings Settings { get; private set; }
         internal static SettingsStore Store { get; private set; }
         internal static bool Teams => Settings.Teams;
-        internal static bool Eight => Settings.Eight;
+        internal static int PlayerCapacity => Settings.PlayerCapacity;
         internal static bool Buffs => Settings.Buffs;
         internal static bool Online => Settings.Online;
         internal static bool Replay => Settings.Replay;
         internal static bool ShowKd => Settings.ShowKd;
         internal static int ManualArea => Settings.ManualArea;
-        internal static int[] Assignment => Settings.Assignment;
         internal static BuffTuning Tuning => Settings.Tuning;
 
         // 接続方式・人数は起動時にパッチが確定する。対戦中やオンライン接続中は適用しない。
@@ -61,7 +60,8 @@ namespace BattleShrimpPlus
                 harmony = new Harmony(Id);
                 // 全パッチの適用が成功するまで機能を有効化しない。
                 OnlineBridge.Install(this);
-                Patch("EnterLobby",typeof(BattlePatches),prefix:"EnterLobby");
+                Patch("EnterLobby",typeof(BattlePatches),postfix:"EnterLobby");
+                Patch("QuickFillCpus",typeof(BattlePatches),prefix:"AllowQuickFill");
                 Patch("ResetRound",typeof(BattlePatches),prefix:"ResetRound");
                 Patch("PickStagePattern",typeof(BattlePatches),prefix:"ScaleMap");
                 Patch("BeginBattle",typeof(BattlePatches),prefix:"BeginBattle");
@@ -81,13 +81,15 @@ namespace BattleShrimpPlus
                 Patch("Explode",typeof(BulletPatches),transpiler:"Explosion");
                 Patch("HitPlayer",typeof(BulletPatches),prefix:"FriendlyBullet");
                 Patch("CpuInput",typeof(BulletPatches),transpiler:"CpuTarget");
+                Patch("CpuIncomingBeam",typeof(BulletPatches),transpiler:"CpuThreat");
+                Patch("CpuIncomingBullet",typeof(BulletPatches),transpiler:"CpuThreat");
                 Patch("HammerHit",typeof(BulletPatches),prefix:"FriendlyMelee");
                 Patch("RamHit",typeof(BulletPatches),prefix:"FriendlyMelee");
                 Patch("Update",typeof(BattlePatches),prefix:"Tick");
                 Patch("OnGUI",typeof(BattlePatches),postfix:"Draw");
-                if (Eight) EightSlots.Install(this);
+                if (PlayerCapacity > 4) ExtendedSlots.Install(this);
                 Enabled = true;
-                Log.LogInfo("BattleShrimpPlus ready (experimental). 8 slots: " + Eight + "; room sync: " + Online);
+                Log.LogInfo("BattleShrimpPlus ready (experimental). Slots: " + PlayerCapacity + "; room sync: " + Online);
             }
             catch (Exception ex)
             {
