@@ -1,0 +1,112 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Reflection.Emit;
+using HarmonyLib;
+using UnityEngine;
+
+namespace BattleShrimpPlus
+{
+    // 8人化の実験用パッチ。ローカルの生成・配列・スポーンのみを対象とする。
+    // ロビーUI、操作割り当て、全ゲームモード、ネットワークは別途検証が必要。
+    internal static class EightSlots
+    {
+        private static readonly string[] PerPlayerFields = {
+            "_hitSeAt","_stageInst","_bossHpMax","_bossRaged","_bossBarShown","_bossLastHitAt",
+            "_challengeWeapon","_challengeHat","_challengeEnemyNo","_challengeRearmT","_reinforceEnterT","_reinforceDir","_reinforceWait","_reinforceT","_reinforceNo",
+            "_charSelK","_echoT","_echoLeft","_titleStickPrev","_titleStickPrevX","_titleDemo","_remoteInputs","_inputAcc","_ghostWait","_mpBeamQ","_mpPoolQ",
+            "_lastKillAt","_killStreak","_wakePrev","_wakeAcc","_wakeHad","_dyingAt","_poolQ","_roundWins","_firstKillAt","_pointsAtRoundStart","_designColors"
+        };
+        internal static void Install(Plugin plugin)
+        {
+            // パッチの形状チェックを先に行い、実行時まで失敗を持ち越さない。
+            foreach(string name in PerPlayerFields) Game.Field(Game.Type,name);
+            foreach(string name in new[]{"KeySets","FallbackColors","CudColors"}) Game.Field(Game.Type,name);
+            plugin.Patch("BuildPlayers",typeof(EightSlots),prefix:nameof(PrepareArrays),transpiler:nameof(BuildPlayers));
+            plugin.Patch("ResetRound",typeof(EightSlots),transpiler:nameof(ResetRound));
+            plugin.Patch("SpawnOf",typeof(EightSlots),prefix:nameof(SpawnOf));
+        }
+        private static Array Expand(Array original,bool repeat)
+        {
+            if (original.Length>=MatchState.Capacity) return original;
+            var result=Array.CreateInstance(original.GetType().GetElementType(),MatchState.Capacity);
+            Array.Copy(original,result,original.Length);
+            if (original.Length>0 && repeat)
+                for(int i=original.Length;i<result.Length;i++) result.SetValue(original.GetValue(i%original.Length),i);
+            return result;
+        }
+        internal static void PrepareArrays(object __instance)
+        {
+            if (!Plugin.Enabled) return;
+            // 元の配列は保持したまま新規枠を追加する。ゲームが使う初期値は先頭4枠を踏襲する。
+            foreach(string name in PerPlayerFields)
+            {
+                var field=Game.Field(Game.Type,name);
+                if (field.GetValue(__instance) is Array source && source.Length==4) field.SetValue(__instance,Expand(source,true));
+            }
+            foreach(string name in new[]{"KeySets","FallbackColors","CudColors"})
+            {
+                var field=Game.Field(Game.Type,name);
+                if (!(field.GetValue(null) is Array source) || source.Length!=4) continue;
+                Array expanded=Expand(source,true);
+                if(name!="KeySets")
+                {
+                    var colors=(Color[])expanded;
+                    colors[4]=new Color(0.65f,0.35f,0.95f);colors[5]=new Color(0.1f,0.85f,0.85f);
+                    colors[6]=new Color(0.95f,0.4f,0.65f);colors[7]=new Color(0.95f,0.65f,0.2f);
+                }
+                field.SetValue(null,expanded);
+            }
+        }
+        internal static Vector2[] ExpandSpawns(Vector2[] original,object game)
+        {
+            if (!Plugin.Enabled) return original;
+            return Enumerable.Range(0,MatchState.Capacity).Select(i=>Game.Call<Vector2>(game,"SpawnOf",i,3.06f)).ToArray();
+        }
+        internal static int[] ExpandSpawnOrder(int[] original)
+        {
+            if (!Plugin.Enabled) return original;
+            return original.Concat(Enumerable.Range(original.Length,MatchState.Capacity-original.Length)).ToArray();
+        }
+        internal static int Capacity() => Plugin.Enabled ? MatchState.Capacity : 4;
+        internal static int LastSlot() => Capacity()-1;
+        private static bool Store(CodeInstruction i,int index) => index==0 ? i.opcode==OpCodes.Stloc_0 : i.opcode==OpCodes.Stloc_1;
+        private static void InsertBefore(List<CodeInstruction> code,int index,params CodeInstruction[] added)
+        {
+            added[0].labels.AddRange(code[index].labels);code[index].labels.Clear();
+            code.InsertRange(index,added);
+        }
+        internal static IEnumerable<CodeInstruction> BuildPlayers(IEnumerable<CodeInstruction> instructions)
+        {
+            var code=instructions.ToList();
+            int store=code.FindIndex(i=>Store(i,1));
+            int bound=code.FindLastIndex(i=>i.opcode==OpCodes.Ldc_I4_4);
+            if(store<1 || bound<store || bound+1>=code.Count || (code[bound+1].opcode!=OpCodes.Blt && code[bound+1].opcode!=OpCodes.Blt_S)) throw new InvalidOperationException("Unexpected BuildPlayers IL");
+            code[bound].opcode=OpCodes.Call; code[bound].operand=AccessTools.Method(typeof(EightSlots),nameof(Capacity));
+            InsertBefore(code,store,new CodeInstruction(OpCodes.Ldarg_0),new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(EightSlots),nameof(ExpandSpawns))));
+            return IlTools.LongBranches(code);
+        }
+        internal static IEnumerable<CodeInstruction> ResetRound(IEnumerable<CodeInstruction> instructions)
+        {
+            var code=instructions.ToList();
+            int init=code.FindIndex(i=>i.operand is MethodInfo m && m.DeclaringType==typeof(System.Runtime.CompilerServices.RuntimeHelpers) && m.Name=="InitializeArray");
+            if(init<0 || init+1>=code.Count || !Store(code[init+1],0)) throw new InvalidOperationException("Unexpected spawn array IL");
+            int shuffle=code.FindIndex(init+2,i=>i.opcode==OpCodes.Ldc_I4_3);
+            if(shuffle<0) throw new InvalidOperationException("Unexpected shuffle IL");
+            code[shuffle].opcode=OpCodes.Call;code[shuffle].operand=AccessTools.Method(typeof(EightSlots),nameof(LastSlot));
+            InsertBefore(code,init+1,new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(EightSlots),nameof(ExpandSpawnOrder))));
+            return IlTools.LongBranches(code);
+        }
+        internal static bool SpawnOf(object __instance,int index,float half,ref Vector2 __result)
+        {
+            if(!Plugin.Enabled) return true;
+            // 縦横比と円形ステージを考慮して8枠を重ならないよう配置する。
+            float angle=Mathf.PI*(0.25f+index*0.25f);
+            bool circle=Game.Call<bool>(__instance,"get_CircleArea");
+            float x=Mathf.Cos(angle),y=Mathf.Sin(angle);
+            __result=circle ? new Vector2(x,y)*half*0.66f : new Vector2(x*1.10f,y*0.64f)*half;
+            return false;
+        }
+    }
+}

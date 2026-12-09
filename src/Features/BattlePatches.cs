@@ -1,0 +1,145 @@
+using System;
+using System.Linq;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace BattleShrimpPlus
+{
+    internal static class BattlePatches
+    {
+        // ロビーやオンラインでは対戦ルールを適用しない。通信未実装のため接続開始も停止する。
+        internal static bool BlockOnline()
+        {
+            if (!Plugin.Enabled) return true;
+            Plugin.Log.LogWarning("Online play is disabled in this offline prototype. Disable the plugin to play online.");
+            return false;
+        }
+        internal static void EnterLobby(object __instance) => Plugin.Clear(__instance);
+        internal static void ResetRound(object __instance)
+        {
+            if (!Game.Active(__instance)) return;
+            var state = Plugin.State(__instance);
+            state.NewRound();
+            foreach (var p in Game.Entered(__instance)) state.Participants.Add(Game.Id(p));
+        }
+        internal static void ScaleMap(object __instance)
+        {
+            if (!Game.Active(__instance)) return;
+            int count = Game.Entered(__instance).Count();
+            if (count < 2) return;
+            // 2人用のバニラ面積を基準に、縦横は面積倍率の平方根だけ拡張する。
+            float factor = Plugin.ManualArea == 0 ? MatchState.Area(count) : Plugin.ManualArea;
+            Game.Set(__instance,"_areaHalf",3.06f * 0.7f * Mathf.Sqrt(factor));
+        }
+        internal static bool CheckRoundEnd(object __instance)
+        {
+            if (!Game.Active(__instance) || !Plugin.Teams) return true;
+            if (Game.Call<bool>(__instance,"get_ResultActive")) return false;
+            var entered = Game.Entered(__instance).ToArray();
+            if (entered.Select(p => Plugin.Assignment[Game.Id(p)]).Distinct().Count() < 2) return true;
+            var live = entered.Where(p => Game.Get<bool>(p,"alive")).ToArray();
+            var groups = live.GroupBy(p => Plugin.Assignment[Game.Id(p)]).ToArray();
+            if (groups.Length <= 1) Game.Call(__instance,"BeginRoundResult",live.Length == 0 ? -1 : Game.Id(live[0]));
+            return false;
+        }
+        internal static void TeamScore(object __instance,int winnerIdx)
+        {
+            if (!Game.Active(__instance) || !Plugin.Teams || winnerIdx < 0) return;
+            int[] wins = Game.Get<int[]>(__instance,"_roundWins");
+            // オリジナルの処理が代表者の1勝を加算する前に、ほかの味方の勝数も同じにする。
+            foreach (var p in Game.Entered(__instance))
+            {
+                int id = Game.Id(p);
+                if (id != winnerIdx && MatchState.Allies(id,winnerIdx,true,Plugin.Assignment)) wins[id]++;
+            }
+        }
+        internal static void RoundResult(object __instance,int winnerIdx)
+        {
+            if (!Game.Active(__instance) || !Plugin.Buffs || Game.Get<bool>(__instance,"_champion")) return;
+            var state = Plugin.State(__instance);
+            state.Offer(winnerIdx,Plugin.Teams,Plugin.Assignment);
+            // CPUは現在の強化数が最も少ない項目を自動で選ぶ。
+            foreach (var p in Game.Entered(__instance).Where(p => Game.Get<bool>(p,"cpu")))
+            {
+                int id = Game.Id(p);
+                var r = state.Records[id];
+                var buff = new[]{(Buff.Range,r.Range),(Buff.Size,r.Size),(Buff.Shield,r.Shield)}.OrderBy(x=>x.Item2).First().Item1;
+                state.Choose(id,buff);
+            }
+        }
+        internal static bool WaitForChoices(object __instance,ref bool __result)
+        {
+            if (!Game.Active(__instance) || !Plugin.Buffs || !Game.Call<bool>(__instance,"get_ResultActive")) return true;
+            if (Plugin.State(__instance).Pending.Count == 0) return true;
+            __result = true;
+            return false;
+        }
+        internal static void Death(object __instance,object victim,int killer)
+        {
+            if (Game.Active(__instance)) Plugin.State(__instance).RecordDeath(Game.Id(victim),killer,Plugin.Teams,Plugin.Assignment);
+        }
+        internal static void Size(object __instance,object p,ref float __result)
+        {
+            if (Game.Active(__instance)) __result *= Plugin.State(__instance).Records[Game.Id(p)].SizeMultiplier;
+        }
+        internal static void Range(object __instance,object p,ref float __result)
+        {
+            // 元の弾の速度減衰式 exp(-drag*dt) を利用する。発射速度自体は変更しない。
+            if (Game.Active(__instance)) __result /= Plugin.State(__instance).Records[Game.Id(p)].RangeMultiplier;
+        }
+        private static readonly Key[] ShieldKeys = {Key.F1,Key.F2,Key.F3,Key.F4,Key.F5,Key.F6,Key.F7,Key.F8};
+        internal static void Tick(object __instance)
+        {
+            if (!Game.Active(__instance) || !Plugin.Buffs || !Game.Call<bool>(__instance,"get_NavInBattle")) return;
+            var state = Plugin.State(__instance);
+            float now = Time.time;
+            foreach (var p in Game.Entered(__instance).Where(p => Game.Get<bool>(p,"alive")))
+            {
+                int id = Game.Id(p);
+                if (!state.Participants.Contains(id) || state.Records[id].Shield == 0) continue;
+                bool pressed = Keyboard.current != null && Keyboard.current[ShieldKeys[id]].wasPressedThisFrame;
+                if (Game.Get<bool>(p,"cpu")) pressed = BulletPatches.ThreatNearby(__instance,p);
+                if (pressed) state.Records[id].Activate(now);
+            }
+        }
+        internal static void Draw(object __instance)
+        {
+            if (!Game.Active(__instance)) return;
+            var state = Plugin.State(__instance);
+            if (state.Participants.Count == 0) return;
+            // 元の結果画面と独立したIMGUIパネル。レイアウトは実機で調整する。
+            bool result = Game.Call<bool>(__instance,"get_ResultActive");
+            bool champion = Game.Get<bool>(__instance,"_champion");
+            if (!result && !Plugin.Buffs && !Plugin.Teams) return;
+            float width = Mathf.Min(340f,Screen.width-16f);
+            GUILayout.BeginArea(new Rect(8,8,width,Mathf.Max(100,Screen.height-16)),GUI.skin.box);
+            GUILayout.Label("BATTLE SHRIMP PLUS / LOCAL");
+            if (result && champion)
+            {
+                int winner = Game.Get<int>(__instance,"_roundWinner");
+                if (Plugin.Teams && winner >= 0) GUILayout.Label("WINNER: TEAM " + (Plugin.Assignment[winner]+1));
+                GUILayout.Label("BEST K/D: " + string.Join(", ",state.Leaders().Select(i=>"P"+(i+1)+" "+state.Records[i].Kd.ToString("0.00"))));
+            }
+            foreach (int id in state.Participants.OrderBy(i=>i))
+            {
+                var r=state.Records[id];
+                string team = Plugin.Teams ? " T"+(Plugin.Assignment[id]+1) : "";
+                string shield = r.Shield == 0 ? "--" : Time.time < r.ShieldUntil ? "ACTIVE" : Mathf.Max(0,r.ReadyAt-Time.time).ToString("0.0")+"s";
+                GUILayout.Label($"P{id+1}{team}  K/D {r.Kills}/{r.Deaths} ({r.Kd:0.00})" + (Plugin.Buffs ? $"  R{r.Range} B{r.Size} S{r.Shield} [{shield}]" : ""));
+            }
+            if (result && !champion)
+            {
+                foreach (int id in state.Pending.OrderBy(i=>i).ToArray())
+                {
+                    GUILayout.Label($"P{id+1}: Choose one upgrade");
+                    GUILayout.BeginHorizontal();
+                    if (GUILayout.Button("Range +15%")) state.Choose(id,Buff.Range);
+                    if (GUILayout.Button("Size +10%")) state.Choose(id,Buff.Size);
+                    if (GUILayout.Button("Shield")) state.Choose(id,Buff.Shield);
+                    GUILayout.EndHorizontal();
+                }
+            }
+            GUILayout.EndArea();
+        }
+    }
+}
