@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rules-tests:
+    name: Build and test battle rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # リポジトリのソースを取得する。
+      - uses: actions/checkout@v4
+      # テストプロジェクトの対象SDKを用意する。
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      # ルール本体とテストをコンパイルする。
+      - name: Build rules tests
+        run: dotnet build tests/Rules.Tests.csproj --configuration Release
+      # 既存のコンソール型回帰テストを実行する。例外発生時はCIが失敗する。
+      - name: Run rules tests
+        run: dotnet run --project tests/Rules.Tests.csproj --configuration Release --no-build

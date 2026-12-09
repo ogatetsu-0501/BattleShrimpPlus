@@ -1,0 +1,17 @@
+# ビルド生成物とローカル設定
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+TestResults/
+
+# ゲームと第三者のバイナリは公開しない
+/game/
+/analysis/
+*.dll
+*.exe
+*.pdb
+*.zip
+*.tar.gz
+BepInEx/
