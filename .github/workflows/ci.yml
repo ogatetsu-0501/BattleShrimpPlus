@@ -26,3 +26,26 @@ jobs:
       # 既存のコンソール型回帰テストを実行する。例外発生時はCIが失敗する。
       - name: Run rules tests
         run: dotnet run --project tests/Rules.Tests.csproj --configuration Release --no-build
+
+  mod-build:
+    name: Compile MOD against public references
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # ゲーム本体を取得せずに公開参照パッケージだけでコンパイルする。
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Restore public references
+        run: dotnet restore src/BattleShrimpPlus.csproj -p:UsePublicReferences=true --configfile NuGet.Config
+      - name: Build complete MOD source
+        run: dotnet build src/BattleShrimpPlus.csproj --configuration Release -p:UsePublicReferences=true --no-restore
+      # 依存DLLはアップロードせず、MOD自身のDLLだけを検証用に保管する。
+      - name: Upload experimental MOD DLL
+        uses: actions/upload-artifact@v4
+        with:
+          name: BattleShrimpPlus-experimental
+          path: src/bin/Release/netstandard2.1/BattleShrimpPlus.dll
+          if-no-files-found: error
+          retention-days: 14

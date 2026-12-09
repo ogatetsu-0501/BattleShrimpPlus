@@ -1,6 +1,6 @@
-# BattleShrimpPlus 0.1.0 — 開発版（未ビルド）
+# BattleShrimpPlus 0.1.0 — 開発版（実機未検証）
 
-アップロードされた BATTLE SHRIMP Playtest の Assembly-CSharp.dll に合わせた BepInEx 5 / HarmonyX の C# ソースです。**完成したオンラインMODではありません。** Windows実機・コンパイラがない環境で作成したため、コンパイルと起動を確認してから使用してください。元のゲームファイル・セーブデータは同梱していません。
+アップロードされた BATTLE SHRIMP Playtest の Assembly-CSharp.dll に合わせた BepInEx 5 / HarmonyX の C# ソースです。**完成したオンラインMODではありません。** 公開参照ライブラリを用いたCIビルドを追加しています。実ゲームとの互換性・起動を確認してから使用してください。元のゲームファイル・セーブデータは同梱していません。
 
 ## 実装状況
 
@@ -73,5 +73,6 @@ EightPlayers = false
 Push、Pull Request、手動実行時に .NET 8 でルールテストをビルド・実行します。
 テスト対象は本体と共用している `src/Rules.cs` です。失敗するとCIも失敗します。
 ゲーム本体・依存DLL・ゲーム由来のIL調査資料は公開リポジトリに含めません。
-そのため、MOD本体のコンパイル、Harmonyパッチの動作、8人対戦およびオンライン通信は、このCIの検証対象外です。実ゲームに対するビルドは既存の `Build-And-Install.ps1` を使用してください。
+CIではさらに `UsePublicReferences=true` で全MODソースをコンパイルします。BepInEx.Core 5.4.21、UnityEngine.Modules 6000.3.11、Unity.InputSystem 1.5.0 を固定した公開参照パッケージで検証します。成功した場合、ActionsのArtifactsにはMOD自身のDLLのみが保存されます（実機未検証の開発版）。
+公開参照のAPI互換性を検証するものであり、ゲーム付属DLLや実際のInput Systemバージョンとの完全一致は保証しません。Harmonyパッチの動作、8人対戦およびオンライン通信は検証対象外です。実ゲームに対するビルドは既存の `Build-And-Install.ps1` を使用してください。
 非公式の開発版であり、ゲーム開発元とは無関係です。ゲームのMOD配布に関する規約は未確認です。

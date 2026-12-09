@@ -5,11 +5,13 @@
     <AssemblyName>BattleShrimpPlus</AssemblyName>
     <RootNamespace>BattleShrimpPlus</RootNamespace>
     <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+    <!-- CIは公開参照パッケージ、実機ビルドはゲーム付属DLLを使用する。 -->
+    <UsePublicReferences Condition="'$(UsePublicReferences)' == ''">false</UsePublicReferences>
     <GameDir Condition="'$(GameDir)' == ''">$(MSBuildProjectDirectory)/../game</GameDir>
     <ManagedDir>$(GameDir)/ShrimpBattle_Data/Managed</ManagedDir>
     <CoreDir>$(GameDir)/BepInEx/core</CoreDir>
   </PropertyGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(UsePublicReferences)' != 'true'">
     <Reference Include="BepInEx"><HintPath>$(CoreDir)/BepInEx.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="0Harmony"><HintPath>$(CoreDir)/0Harmony.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(ManagedDir)/UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
@@ -17,4 +19,12 @@
     <Reference Include="UnityEngine.Physics2DModule"><HintPath>$(ManagedDir)/UnityEngine.Physics2DModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.InputSystem"><HintPath>$(ManagedDir)/Unity.InputSystem.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
+  <ItemGroup Condition="'$(UsePublicReferences)' == 'true'">
+    <PackageReference Include="BepInEx.Core" Version="[5.4.21]" PrivateAssets="all" />
+    <PackageReference Include="UnityEngine.Modules" Version="[6000.3.11]" IncludeAssets="compile" PrivateAssets="all" />
+    <PackageReference Include="Unity.InputSystem" Version="[1.5.0]" IncludeAssets="compile" PrivateAssets="all" />
+  </ItemGroup>
+  <Target Name="CheckLocalReferences" BeforeTargets="ResolveAssemblyReferences" Condition="'$(UsePublicReferences)' != 'true'">
+    <Error Condition="!Exists('%(Reference.HintPath)')" Text="Missing local dependency: %(Reference.HintPath). Set GameDir or UsePublicReferences=true." />
+  </Target>
 </Project>
