@@ -32,7 +32,16 @@ namespace BattleShrimpPlus
         internal static IEnumerable<object> Entered(object g) => Players(g).Where(p => Get<bool>(p,"entered"));
         internal static int Id(object p) => Get<int>(p,"index");
         internal static bool Active(object g) => DisplayActive(g) && Call<bool>(g,"get_Authority");
-        internal static bool DisplayActive(object g) => Plugin.Enabled && !Get<bool>(g,"_challenge") && !Get<bool>(g,"_trainingLobby") && !Get<bool>(g,"_diveMode") && !Get<bool>(g,"_lobby") && (!Call<bool>(g,"get_NetActive") || (Plugin.Online && OnlineBridge.Ready(g)));
+        // ロビー外という条件だけでは、起動直後の初期化やデモも含まれてしまう。
+        // ホストはBeginBattleで確定した試合、クライアントはホストの有効なラウンドだけ対象にする。
+        internal static bool DisplayActive(object g)
+        {
+            if (!Plugin.Enabled || Get<bool>(g,"_challenge") || Get<bool>(g,"_trainingLobby") ||
+                Get<bool>(g,"_diveMode") || Get<bool>(g,"_lobby") || Call<bool>(g,"get_TitleActive")) return false;
+            if (!Call<bool>(g,"get_NetActive")) return Plugin.HasStarted(g);
+            if (!Plugin.Online || !OnlineBridge.Ready(g)) return false;
+            return Call<bool>(g,"get_Authority") ? Plugin.HasStarted(g) : OnlineBridge.HasActiveRound;
+        }
         internal static Vector2 Position(object p) => Get<Rigidbody2D>(p,"rb").position;
         internal static string Label(object p) => Get<string>(p,"label");
     }

@@ -79,7 +79,11 @@ namespace BattleShrimpPlus
             }
         }
 
-        internal static void BeforeLobby(object __instance) => EnsureRoster(__instance);
+        // タイトル初期化中には追加生成せず、通常ロビーのUpdateから実行する。
+        internal static void BeforeLobby(object __instance)
+        {
+            if (Plugin.HasStarted(__instance)) EnsureRoster(__instance);
+        }
         internal static int FirstNewSlot(object instance) => Plugin.Enabled ? Game.Get<IList>(instance,"_players").Count : 0;
 
         private static Array Expand(Array original,bool repeat)

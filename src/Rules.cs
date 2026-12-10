@@ -217,6 +217,14 @@ namespace BattleShrimpPlus
             Pending.Add(id);
             return true;
         }
+        // 明示的に試合を開始するまで、起動直後やタイトルの疑似対戦は対象外。
+        public bool HasStarted { get; private set; }
+        public bool StartMatch()
+        {
+            if (HasStarted || Participants.Count < 2) return false;
+            HasStarted = true;
+            return true;
+        }
         public bool HasEnded { get; private set; }
         public bool ContinueRequested { get; private set; }
 

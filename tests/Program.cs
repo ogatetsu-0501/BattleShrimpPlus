@@ -239,3 +239,15 @@ foreach(int n in new[]{4,6,8,10})
 var identityPacket=Wire.Snapshot(resultState,0);
 Check(Wire.TrySnapshot(identityPacket,0,out _,out _,out var identityReplica) &&
     identityReplica.MatchId==resultState.MatchId && identityReplica.RoundNumber==resultState.RoundNumber,"remote result identity is stable");
+
+
+// 起動時の未開始状態と、正規の対戦開始を区別する。
+var startup=new MatchState();
+Check(!startup.HasStarted && !startup.StartMatch(),"startup cannot start with no players");
+startup.Participants.Add(0);
+Check(!startup.StartMatch(),"single player does not activate match");
+startup.Participants.Add(1);
+Check(startup.StartMatch() && startup.HasStarted && !startup.StartMatch(),"normal match starts once");
+startup.NewRound();
+Check(startup.HasStarted,"match stays active across rounds");
+Check(!new MatchState().HasStarted,"new lobby starts without active match");

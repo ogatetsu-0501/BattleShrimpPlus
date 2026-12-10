@@ -25,6 +25,14 @@ namespace BattleShrimpPlus
         private static Guid remoteMatch;
         private static int remoteRound;
         internal static MatchState RemoteState { get; private set; }
+        internal static bool HasActiveRound => RemoteState!=null && RemoteState.RoundNumber>0 && RemoteState.Participants.Count>=2;
+
+        internal static void ClearRound()
+        {
+            RemoteState=null;
+            remoteMatch=default;
+            remoteRound=0;
+        }
 
         internal static void Install(Plugin plugin)
         {

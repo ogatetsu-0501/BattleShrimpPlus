@@ -17,7 +17,8 @@ namespace BattleShrimpPlus
             plugin.Patch("UpdateReplay",typeof(ReplayPatches),transpiler:nameof(Enable));
         }
 
-        internal static bool IsEnabled() => Plugin.Enabled && Plugin.Replay;
+        internal static bool IsEnabled(object instance) =>
+            Plugin.Enabled && Plugin.Replay && (Game.DisplayActive(instance) || Game.Get<bool>(instance,"_lobby"));
 
         internal static IEnumerable<CodeInstruction> Enable(IEnumerable<CodeInstruction> instructions)
         {
@@ -29,6 +30,11 @@ namespace BattleShrimpPlus
             if (matches.Length != 1)
                 throw new InvalidOperationException("Unexpected ReplayEnabled reference count: " + matches.Length);
 
+            // 元の静的フラグ参照を、現在のゲーム状態も受け取る判定へ置換する。
+            int index=code.IndexOf(matches[0]);
+            var load=new CodeInstruction(OpCodes.Ldarg_0);
+            load.labels.AddRange(matches[0].labels);matches[0].labels.Clear();
+            code.Insert(index,load);
             matches[0].opcode = OpCodes.Call;
             matches[0].operand = AccessTools.Method(typeof(ReplayPatches),nameof(IsEnabled));
             return code;

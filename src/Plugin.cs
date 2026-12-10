@@ -11,7 +11,7 @@ using UnityEngine;
 
 namespace BattleShrimpPlus
 {
-    [BepInPlugin(Id, "Battle Shrimp Plus (experimental)", "0.7.0")]
+    [BepInPlugin(Id, "Battle Shrimp Plus (experimental)", "0.7.1")]
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Id = "local.battleshrimp.plus";
@@ -38,6 +38,7 @@ namespace BattleShrimpPlus
         private Harmony harmony;
         private static readonly ConditionalWeakTable<object,MatchState> States = new ConditionalWeakTable<object,MatchState>();
         internal static MatchState State(object g) => States.GetValue(g,_ => new MatchState(Tuning));
+        internal static bool HasStarted(object g) => States.TryGetValue(g,out var state) && state.HasStarted;
         internal static void Clear(object g) => States.Remove(g);
 
         // ゲームの版を固定し、異なるDLLには一切パッチを当てない。
@@ -60,6 +61,7 @@ namespace BattleShrimpPlus
                 harmony = new Harmony(Id);
                 // 全パッチの適用が成功するまで機能を有効化しない。
                 OnlineBridge.Install(this);
+                Patch("get_DevStart",typeof(StartupGuard),postfix:"DisableAutoStart");
                 Patch("EnterLobby",typeof(BattlePatches),postfix:"EnterLobby");
                 Patch("QuickFillCpus",typeof(BattlePatches),prefix:"AllowQuickFill");
                 Patch("ResetRound",typeof(BattlePatches),prefix:"ResetRound",postfix:"AfterResetRound");

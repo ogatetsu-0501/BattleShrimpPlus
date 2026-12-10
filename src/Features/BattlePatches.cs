@@ -26,6 +26,7 @@ namespace BattleShrimpPlus
                 }
             }
             Plugin.Clear(__instance);
+            OnlineBridge.ClearRound();
             TeamColors.Restore(__instance);
             Diagnostics.Roster(__instance,"lobby");
         }
@@ -86,14 +87,26 @@ namespace BattleShrimpPlus
         // ホスト（ローカルではゲーム自身）が開始直前に編成し、全ラウンドで固定する。
         internal static bool BeginBattle(object __instance)
         {
-            if (!Plugin.Enabled || !Plugin.Teams || Game.Get<bool>(__instance,"_challenge") ||
-                Game.Get<bool>(__instance,"_challengeLobby") || Game.Get<bool>(__instance,"_trainingLobby")) return true;
+            if (!Plugin.Enabled || Game.Get<bool>(__instance,"_challenge") ||
+                Game.Get<bool>(__instance,"_challengeLobby") || Game.Get<bool>(__instance,"_trainingLobby") ||
+                Game.Get<bool>(__instance,"_diveMode")) return true;
             if (!Game.Call<bool>(__instance,"get_Authority")) return true;
             var state=Plugin.State(__instance);
-            if (state.HasTeams) return true;
+            if (state.HasStarted) return true;
 
+            if (!Game.Get<bool>(__instance,"_lobby") || Game.Call<bool>(__instance,"get_TitleActive"))
+                return RejectStart(__instance,"Ignored start outside the normal lobby.");
             var entered=Game.Entered(__instance).Select(Game.Id).ToArray();
             if (!entered.Any()) return RejectStart(__instance,"No players entered.");
+
+            // 個人戦も同じ試合開始条件を使う。
+            if (!Plugin.Teams)
+            {
+                state.Participants.UnionWith(entered);
+                if (!state.StartMatch()) return RejectStart(__instance,"At least two players are required.");
+                Diagnostics.Roster(__instance,"match-start");
+                return true;
+            }
             var reserved=new HashSet<int>();
             if (Game.Call<bool>(__instance,"get_NetActive"))
             {
@@ -122,7 +135,8 @@ namespace BattleShrimpPlus
             state.Participants.Clear();
             state.Participants.UnionWith(entered);
             var assignment=TeamDraft.Create(entered,TeamRandom);
-            if (!state.AssignTeams(assignment)) return RejectStart(__instance,"Unable to assign balanced teams.");
+            if (!state.AssignTeams(assignment) || !state.StartMatch())
+                return RejectStart(__instance,"Unable to start balanced teams.");
             TeamColors.Apply(__instance,state);
             Diagnostics.Roster(__instance,"match-start");
             Plugin.Log.LogInfo("Random teams: "+string.Join(",",entered.Select(id=>"P"+(id+1)+"=T"+(state.TeamOf(id)+1))));
@@ -239,7 +253,9 @@ namespace BattleShrimpPlus
         internal static void Tick(object __instance)
         {
             if(!Plugin.Enabled)return;
-            if(Game.Get<bool>(__instance,"_lobby")) ExtendedSlots.EnsureRoster(__instance);
+            StartupGuard.EnsureInitialTitle(__instance);
+            if(Game.Get<bool>(__instance,"_lobby") && !Game.Call<bool>(__instance,"get_TitleActive"))
+                ExtendedSlots.EnsureRoster(__instance);
             SettingsMenu.Tick(__instance);
             OnlineBridge.Tick(__instance);
             if (!Game.DisplayActive(__instance)) return;
