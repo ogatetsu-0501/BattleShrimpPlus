@@ -5,23 +5,53 @@ using UnityEngine;
 
 namespace BattleShrimpPlus
 {
-    // 元ゲームのパレット・本体色・HUD色を同じ値に統一する。
+    // ロビーでは個人色、対戦中は編成に対応したチーム色を使用する。
     internal static class TeamColors
     {
         internal static readonly string[] Names={"青","赤","緑","黄"};
-        private static readonly float[] Hues={0.57f,0.99f,0.33f,0.13f};
         private sealed class Palette { internal Color[] Design; }
+        private sealed class VisualColor
+        {
+            internal bool Applied;
+            internal Color Color;
+            internal object Visual;
+        }
         private static readonly ConditionalWeakTable<object,Palette> Originals=new ConditionalWeakTable<object,Palette>();
+        private static readonly ConditionalWeakTable<object,VisualColor> Visuals=new ConditionalWeakTable<object,VisualColor>();
+
         internal static int Index(int team) => team==0 ? Plugin.Settings.TeamOneColor : Plugin.Settings.TeamTwoColor;
         internal static string Name(int team) => team>=0 && team<2 ? Names[Index(team)]+"チーム" : "個人";
-
-        // 明度は落としすぎず、黒背景でも読み取れる彩度・明度を維持する。
-        internal static Color ColorOf(int team,int id)
+        private static Color FromRgb(int rgb) => new Color32((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb,255);
+        internal static Color Individual(int id) => FromRgb(TeamPalette.Individual(id));
+        internal static Color ColorOf(MatchState state,int id)
         {
-            return Color.HSVToRGB(Hues[Index(team)],0.70f+0.04f*(id%4),0.86f+0.03f*(id%5));
+            int team=state.TeamOf(id);
+            int member=TeamPalette.MemberIndex(state.TeamAssignment,id);
+            return FromRgb(TeamPalette.Member(Index(team),member));
         }
-        internal static Color Accent(int team) => team<0 ? new Color(.48f,.86f,1f) :
-            Color.HSVToRGB(Hues[Index(team)],.65f,1f);
+        internal static Color Accent(int team) => team<0 ? new Color(.48f,.86f,1f) : FromRgb(TeamPalette.Member(Index(team),1));
+
+        // 拡張済みの色配列にも明示的に値を入れる。初期値の黒や透明色を残さない。
+        internal static void InitializeExtraPalette(object instance)
+        {
+            var design=Game.Get<Color[]>(instance,"_designColors");
+            if(design==null)return;
+            for(int id=4;id<Math.Min(design.Length,MatchState.Capacity);id++)
+                design[id]=Individual(id);
+        }
+
+        internal static void ApplyLobby(object instance)
+        {
+            if(!Plugin.Enabled || Game.Call<bool>(instance,"get_TitleActive") ||
+                !Game.Get<bool>(instance,"_lobby") || Game.Get<bool>(instance,"_challengeLobby") ||
+                Game.Get<bool>(instance,"_trainingLobby"))return;
+            InitializeExtraPalette(instance);
+            foreach(var p in Game.Players(instance))
+            {
+                int id=Game.Id(p);
+                if(id>=4 && id<MatchState.Capacity)SetColor(instance,p,Individual(id));
+            }
+        }
 
         internal static void Apply(object instance,MatchState state)
         {
@@ -34,10 +64,9 @@ namespace BattleShrimpPlus
 
             foreach(var p in Game.Entered(instance))
             {
-                int id=Game.Id(p),team=state.TeamOf(id);
-                if(team<0)continue;
-                Color color=ColorOf(team,id);
-                // 元ゲームのApplyPlayerColorsもこの配列を読むため、元の個人色で上書きされなくする。
+                int id=Game.Id(p);
+                if(state.TeamOf(id)<0)continue;
+                Color color=ColorOf(state,id);
                 if(id<colors.Length)colors[id]=color;
                 SetColor(instance,p,color);
             }
@@ -45,9 +74,15 @@ namespace BattleShrimpPlus
 
         internal static void AfterVanillaColors(object __instance) => BeforeDraw(__instance);
 
-        // 元HUDが描画される前に色を同期。変更がない場合は再生成を行わない。
+        // 元HUDが描画される前に色を揃える。ロビーの追加枠にも適用する。
         internal static void BeforeDraw(object __instance)
         {
+            if(!Plugin.Enabled)return;
+            if(Game.Get<bool>(__instance,"_lobby"))
+            {
+                ApplyLobby(__instance);
+                return;
+            }
             if(!Game.DisplayActive(__instance))return;
             var state=Game.Active(__instance)?Plugin.State(__instance):OnlineBridge.RemoteState;
             if(state!=null)Apply(__instance,state);
@@ -55,30 +90,41 @@ namespace BattleShrimpPlus
 
         internal static void Restore(object instance)
         {
-            if(!Originals.TryGetValue(instance,out var original) || original.Design==null)return;
-            var colors=Game.Get<Color[]>(instance,"_designColors");
-            Array.Copy(original.Design,colors,Math.Min(original.Design.Length,colors.Length));
-            Originals.Remove(instance);
-            bool cb=Game.Get<bool>(instance,"_colorBlind");
-            if(cb)colors=(Color[])Game.Field(Game.Type,"CudColors").GetValue(null);
-            foreach(var p in Game.Players(instance))
+            if(Originals.TryGetValue(instance,out var original) && original.Design!=null)
             {
-                int id=Game.Id(p);
-                if(id>=0 && id<colors.Length)SetColor(instance,p,colors[id]);
+                var colors=Game.Get<Color[]>(instance,"_designColors");
+                Array.Copy(original.Design,colors,Math.Min(original.Design.Length,colors.Length));
+                Originals.Remove(instance);
+                bool cb=Game.Get<bool>(instance,"_colorBlind");
+                if(cb)colors=(Color[])Game.Field(Game.Type,"CudColors").GetValue(null);
+                foreach(var p in Game.Players(instance))
+                {
+                    int id=Game.Id(p);
+                    if(id>=0 && id<colors.Length)SetColor(instance,p,colors[id]);
+                }
             }
+            ApplyLobby(instance);
         }
+
+        private static object VisualOf(object p) => Game.Field(p.GetType(),"visual").GetValue(p);
 
         private static void SetColor(object instance,object p,Color color)
         {
+            var visual=VisualOf(p);
             var before=Game.Get<Color>(p,"color");
-            if(before==color)return;
+            var applied=Visuals.GetValue(p,_=>new VisualColor());
+            // ApplyPlayerColorsはcolorフィールドだけ変更する。実描画に適用した色を別に記録する。
+            if(applied.Applied && applied.Color==color && before==color && ReferenceEquals(applied.Visual,visual))return;
             Game.Set(p,"color",color);
             var material=Game.Get<Material>(p,"bodyMat");
             if(material!=null && material.HasProperty("_Color"))material.color=color;
-            if(Game.Call<bool>(instance,"get_HasSprites"))
+            if(visual!=null && Game.Call<bool>(instance,"get_HasSprites"))
                 Game.Call(instance,"RebuildPlayerVisual",p);
+            applied.Applied=true;
+            applied.Color=color;
+            applied.Visual=VisualOf(p);
             if(Plugin.Settings.DebugLog)
-                Plugin.Log.LogInfo($"[BSP DEBUG] team-color P{Game.Id(p)+1} {before} -> {color}");
+                Plugin.Log.LogInfo($"[BSP DEBUG] player-color P{Game.Id(p)+1} {before} -> {color}");
         }
     }
 }

@@ -37,7 +37,10 @@ namespace BattleShrimpPlus
         internal static void Install(Plugin plugin)
         {
             // 公開クイックマッチには参加しない。オンラインは明示的に有効化したルームだけ。
+            plugin.Patch("TitleChoose",typeof(OnlineBridge),prefix:nameof(RouteOnlineMenu));
             plugin.Patch("BeginOnlineSearch",typeof(OnlineBridge),prefix:nameof(BlockPublicSearch));
+            plugin.Patch("StartFriendBattle",typeof(OnlineBridge),prefix:nameof(PreparePrivateRoom));
+            plugin.Patch("BeginJoinByCode",typeof(OnlineBridge),prefix:nameof(PreparePrivateRoom));
             plugin.Patch("CreateSteamLobbyAndHost",typeof(OnlineBridge),prefix:nameof(AllowRoom),transpiler:Plugin.Online ? nameof(LobbyCapacity) : null);
             plugin.Patch("StartNetHost",typeof(OnlineBridge),prefix:nameof(AllowHost));
             plugin.Patch("StartNetClient",typeof(OnlineBridge),prefix:nameof(AllowClient));
@@ -73,13 +76,88 @@ namespace BattleShrimpPlus
 
         // 試合途中に別人が同じスロットを再利用して戦績・強化を引き継がないようにする。
         internal static void NoMidMatchJoin(ref bool __result) { if(Plugin.Enabled && Plugin.Online)__result=false; }
-        internal static bool BlockPublicSearch() => !Plugin.Enabled;
-        internal static bool AllowRoom(bool friendRoom) => !Plugin.Enabled || (Plugin.Online && friendRoom);
-        internal static bool AllowHost(object __instance,bool useSteam) =>
-            !Plugin.Enabled || (Plugin.Online && useSteam && Game.Get<bool>(__instance,"_friendLobby"));
-        internal static bool AllowClient(bool useSteam) => !Plugin.Enabled || (Plugin.Online && useSteam);
-        internal static bool AllowCodeSearch(object __instance,string __0) =>
-            !Plugin.Enabled || (Plugin.Online && !string.IsNullOrWhiteSpace(__0) && Game.Get<bool>(__instance,"_codeJoin"));
+        // 元DLLのTitleChooseはオンラインページ2で公開検索を開始し、
+        // プライベート対戦ページ13からStartFriendBattle / BeginJoinByCodeを呼ぶ。
+        // TitleEnterより前に入口を切り替え、検索だけを拒否して空のロビーに取り残さない。
+        private const int OnlinePage=2, PrivatePage=13, CodePage=3;
+        internal static bool RouteOnlineMenu(object __instance,int item)
+        {
+            if(!Plugin.Enabled)return true;
+            int page=Game.Get<int>(__instance,"_titlePage");
+            if(page==OnlinePage && Game.Call<int>(__instance,"OnlineKind",item)==0)
+            {
+                // Steam準備不足時は元ゲームの案内を表示する。
+                if(!string.IsNullOrEmpty(Game.Call<string>(__instance,"SteamOnlineBlock")))return true;
+                Game.Call(__instance,"TitleGo",PrivatePage,0);
+                Plugin.Log.LogInfo("[BSP NET] public search redirected to private menu");
+                if(!Plugin.Online)ShowDisabled(__instance);
+                return false;
+            }
+            if(!Plugin.Online && (page==PrivatePage || page==CodePage) && (item==0 || item==1))
+            {
+                ShowDisabled(__instance);
+                return false;
+            }
+            return true;
+        }
+
+        private static void ShowDisabled(object instance)
+        {
+            Game.Set(instance,"_titleNote","MOD設定(F10)でプライベートオンラインを有効化し、保存・再起動してください。");
+            Plugin.Log.LogWarning("[BSP NET] private online disabled; enable PrivateOnline and restart");
+        }
+
+        private static bool PrepareRoster(object instance)
+        {
+            ExtendedSlots.EnsureRoster(instance);
+            int generated=Game.Players(instance).Count();
+            bool ready=generated==Plugin.PlayerCapacity;
+            if(!ready)Plugin.Log.LogWarning($"[BSP NET] roster mismatch generated={generated} configured={Plugin.PlayerCapacity}");
+            return ready;
+        }
+
+        internal static bool PreparePrivateRoom(object __instance)
+        {
+            if(!Plugin.Enabled)return true;
+            if(!Plugin.Online){ShowDisabled(__instance);return false;}
+            bool ready=PrepareRoster(__instance);
+            Plugin.Log.LogInfo("[BSP NET] private room entry; roster ready="+ready);
+            if(!ready)Game.Call(__instance,"ReturnToTitle");
+            return ready;
+        }
+
+        internal static bool BlockPublicSearch()
+        {
+            if(!Plugin.Enabled)return true;
+            Plugin.Log.LogWarning("[BSP NET] public matchmaking blocked; use private room");
+            return false;
+        }
+        internal static bool AllowRoom(bool friendRoom)
+        {
+            bool allow=!Plugin.Enabled || (Plugin.Online && friendRoom);
+            if(Plugin.Enabled)Plugin.Log.LogInfo($"[BSP NET] create lobby friend={friendRoom} allowed={allow}");
+            return allow;
+        }
+        internal static bool AllowHost(object __instance,bool useSteam)
+        {
+            if(!Plugin.Enabled)return true;
+            bool allow=Plugin.Online && useSteam && Game.Get<bool>(__instance,"_friendLobby") && PrepareRoster(__instance);
+            Plugin.Log.LogInfo($"[BSP NET] start host steam={useSteam} allowed={allow}");
+            return allow;
+        }
+        internal static bool AllowClient(object __instance,bool useSteam)
+        {
+            if(!Plugin.Enabled)return true;
+            bool allow=Plugin.Online && useSteam && PrepareRoster(__instance);
+            Plugin.Log.LogInfo($"[BSP NET] start client steam={useSteam} allowed={allow}");
+            return allow;
+        }
+        internal static bool AllowCodeSearch(object __instance,string __0)
+        {
+            bool allow=!Plugin.Enabled || (Plugin.Online && !string.IsNullOrWhiteSpace(__0) && Game.Get<bool>(__instance,"_codeJoin"));
+            if(Plugin.Enabled)Plugin.Log.LogInfo("[BSP NET] room code search allowed="+allow);
+            return allow;
+        }
 
         // ゲーム自身がSteamルームとNetcode ProtocolVersionの両方でこのタグを使っている。
         // 同じMOD版・人数・ルール設定でない接続は既存の互換性チェックで拒否する。

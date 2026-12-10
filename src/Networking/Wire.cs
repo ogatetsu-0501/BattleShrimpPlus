@@ -19,7 +19,7 @@ namespace BattleShrimpPlus
 
     public static class Wire
     {
-        public const string Version = "bsp-06";
+        public const string Version = "bsp-07";
         public const int CommandSize = 23;
         public const int MaxPacketSize = 512;
         private const byte CommandTag=1, SnapshotTag=2;

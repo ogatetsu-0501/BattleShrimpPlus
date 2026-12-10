@@ -63,6 +63,7 @@ namespace BattleShrimpPlus
                     Game.Call(instance,"ResetPlayerState",p);
                     Game.Get<GameObject>(p,"root").SetActive(false);
                 }
+                TeamColors.ApplyLobby(instance);
                 Diagnostics.Roster(instance,"roster-repair-complete");
             }
             catch(Exception ex)
@@ -108,18 +109,12 @@ namespace BattleShrimpPlus
             foreach(string name in new[]{"FallbackColors","CudColors"})
             {
                 var field=Game.Field(Game.Type,name);
-                if (!(field.GetValue(null) is Array source) || source.Length!=4) continue;
-                Array expanded=Expand(source,true);
-                if(name!="KeySets")
-                {
-                    var colors=(Color[])expanded;
-                    var extra=new[]{new Color(0.65f,0.35f,0.95f),new Color(0.1f,0.85f,0.85f),
-                        new Color(0.95f,0.4f,0.65f),new Color(0.95f,0.65f,0.2f),
-                        new Color(0.55f,0.75f,0.2f),new Color(0.7f,0.7f,0.8f)};
-                    for(int i=4;i<colors.Length;i++) colors[i]=extra[i-4];
-                }
-                field.SetValue(null,expanded);
+                if (!(field.GetValue(null) is Color[] source)) continue;
+                var colors=(Color[])Expand(source,true);
+                for(int i=4;i<Math.Min(colors.Length,MatchState.Capacity);i++) colors[i]=TeamColors.Individual(i);
+                if(!ReferenceEquals(source,colors))field.SetValue(null,colors);
             }
+            TeamColors.InitializeExtraPalette(__instance);
         }
         internal static Vector2[] ExpandSpawns(Vector2[] original,object game)
         {

@@ -122,6 +122,8 @@ namespace BattleShrimpPlus
                 if(GUILayout.Toggle(draft.PlayerCapacity==capacity,capacity+"人","Button")) draft.PlayerCapacity=capacity;
             GUILayout.EndHorizontal();
             draft.Online=GUILayout.Toggle(draft.Online,"プライベートオンライン（再起動・同一設定必須）");
+            GUILayout.Label("現在のオンライン: "+(Plugin.Online?"有効":"無効"));
+            GUILayout.Label("オンライン対戦はフレンドルーム作成またはルームコード参加を使用します。");
             draft.Teams=GUILayout.Toggle(draft.Teams,"チーム戦");
             draft.ShowKd=GUILayout.Toggle(draft.ShowKd,"結果画面にK/D・首位表示");
             draft.Replay=GUILayout.Toggle(draft.Replay,"キルリプレイ");

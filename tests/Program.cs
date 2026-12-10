@@ -251,3 +251,22 @@ Check(startup.StartMatch() && startup.HasStarted && !startup.StartMatch(),"norma
 startup.NewRound();
 Check(startup.HasStarted,"match stays active across rounds");
 Check(!new MatchState().HasStarted,"new lobby starts without active match");
+
+
+// 各チームの5色が固有であること、拡張枠に黒や透明に相当する値がないことを検証する。
+for(int family=0;family<TeamPalette.FamilyCount;family++)
+{
+    var palette=Enumerable.Range(0,TeamPalette.MembersPerTeam).Select(i=>TeamPalette.Member(family,i)).ToArray();
+    Check(palette.Distinct().Count()==5 && palette.All(rgb=>rgb>0 && rgb<=0xffffff),"five distinct member colors for family "+family);
+}
+var personal=Enumerable.Range(4,6).Select(TeamPalette.Individual).ToArray();
+Check(personal.Distinct().Count()==6 && personal.All(rgb=>rgb>0 && rgb<=0xffffff),"six initialized extra-slot colors");
+var alternating=new[]{0,1,0,1,0,1,0,1,0,1};
+for(int team=0;team<2;team++)
+{
+    var members=Enumerable.Range(0,10).Where(id=>alternating[id]==team).ToArray();
+    Check(members.Select(id=>TeamPalette.MemberIndex(alternating,id)).SequenceEqual(Enumerable.Range(0,5)),"unique ordered shades for team "+team);
+}
+// 任意のスロット組合せでもIDの剰余による色重複を発生させない。
+var spaced=new[]{0,0,1,1,1,0,1,0,1,0};
+Check(Enumerable.Range(0,10).Where(id=>spaced[id]==0).Select(id=>TeamPalette.MemberIndex(spaced,id)).Distinct().Count()==5,"noncontiguous team slots use different colors");

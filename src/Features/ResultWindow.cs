@@ -101,7 +101,7 @@ namespace BattleShrimpPlus
 
         private static void DrawPlayer(object instance,MatchState state,int id,int team,PlayerRecord record,Rect rect,bool compact)
         {
-            Color accent=TeamColors.Accent(team);
+            Color accent=team>=0?TeamColors.ColorOf(state,id):TeamColors.Accent(team);
             ResultSkin.Fill(rect,new Color(.07f,.165f,.235f));
             ResultSkin.Fill(new Rect(rect.x,rect.y,4,rect.height),accent);
             var player=Game.Players(instance).FirstOrDefault(p=>Game.Id(p)==id);
