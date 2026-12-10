@@ -167,7 +167,7 @@ namespace BattleShrimpPlus
                 ResultSkin.Text(new Rect(26,534,888,40),"ホストの進行を待っています。",19,Muted,true,TextAnchor.MiddleCenter);
             else if(state.Pending.Count!=0)
                 ResultSkin.Text(new Rect(26,534,888,40),"強化選択待ち: "+state.Pending.Count+"人",19,Gold,true,TextAnchor.MiddleCenter);
-            else if(ResultSkin.Button(new Rect(640,535,274,40),champion?"ロビーに戻る  ›":"次に進む  ›",20,false))
+            else if(ResultSkin.Button(new Rect(640,535,274,40),champion?"ロビーに戻る [A]":"次に進む [A]",20,false))
             {
                 if(state.RequestContinue())Diagnostics.Continue(state);
             }

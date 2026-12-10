@@ -250,18 +250,19 @@ namespace BattleShrimpPlus
         }
 
         internal static readonly Key[] ShieldKeys = {Key.F1,Key.F2,Key.F3,Key.F4,Key.F5,Key.F6,Key.F7,Key.F8,Key.F9,Key.F10};
-        internal static void Tick(object __instance)
+        internal static bool Tick(object __instance)
         {
-            if(!Plugin.Enabled)return;
+            if(!Plugin.Enabled)return true;
             StartupGuard.EnsureInitialTitle(__instance);
             if(Game.Get<bool>(__instance,"_lobby") && !Game.Call<bool>(__instance,"get_TitleActive"))
                 ExtendedSlots.EnsureRoster(__instance);
-            SettingsMenu.Tick(__instance);
+            if(SettingsMenu.Tick(__instance))return false;
+            if(LobbyWindow.Tick(__instance))return false;
             OnlineBridge.Tick(__instance);
-            if (!Game.DisplayActive(__instance)) return;
+            if (!Game.DisplayActive(__instance)) return true;
             bool authority = Game.Active(__instance);
             var state = authority ? Plugin.State(__instance) : OnlineBridge.RemoteState;
-            if (state == null) return;
+            if (state == null) return true;
             if (authority)
             {
                 var entered = Game.Entered(__instance).Select(Game.Id).ToArray();
@@ -270,7 +271,17 @@ namespace BattleShrimpPlus
             }
             if (Game.Call<bool>(__instance,"get_ResultActive"))
             {
-                if (!ResultWindow.CanShow(__instance,state) || !Plugin.Buffs) return;
+                if (!ResultWindow.CanShow(__instance,state)) return true;
+                // そのフレームの開始時点で選択が終了していた場合だけ、Aで進行する。
+                bool canContinue=authority && state.Pending.Count==0;
+                if(canContinue && Game.Entered(__instance).Where(p=>OnlineBridge.IsLocal(__instance,Game.Id(p)))
+                    .Select(p=>Game.Call<object>(__instance,"PadOf",p) as Gamepad)
+                    .Any(pad=>pad!=null && pad.buttonSouth.wasPressedThisFrame))
+                {
+                    if(state.RequestContinue())Diagnostics.Continue(state);
+                    return true;
+                }
+                if(!Plugin.Buffs)return true;
                 // パッドの十字キーで敗者強化を選択する。マウス操作も併用可能。
                 foreach(var p in Game.Entered(__instance).Where(p=>OnlineBridge.IsLocal(__instance,Game.Id(p))))
                 {
@@ -285,9 +296,9 @@ namespace BattleShrimpPlus
                     else if (pad.dpad.right.wasPressedThisFrame) OnlineBridge.Submit(__instance,id,Wire.ToAction(options[2]));
                     else if (pad.dpad.down.wasPressedThisFrame) OnlineBridge.Submit(__instance,id,WireAction.SkipBuff);
                 }
-                return;
+                return true;
             }
-            if (!Plugin.Buffs || !Game.Call<bool>(__instance,"get_NavInBattle")) return;
+            if (!Plugin.Buffs || !Game.Call<bool>(__instance,"get_NavInBattle")) return true;
             foreach (var p in Game.Entered(__instance).Where(p => Game.Get<bool>(p,"alive")))
             {
                 int id = Game.Id(p);
@@ -301,6 +312,7 @@ namespace BattleShrimpPlus
                 if (cpu) pressed = authority && BulletPatches.ThreatNearby(__instance,p);
                 if (pressed) OnlineBridge.Submit(__instance,id,WireAction.Shield);
             }
+            return true;
         }
         // 通常対戦中はK/D・強化の常時オーバーレイを出さない。
         internal static void Draw(object __instance)

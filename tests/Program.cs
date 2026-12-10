@@ -270,3 +270,17 @@ for(int team=0;team<2;team++)
 // 任意のスロット組合せでもIDの剰余による色重複を発生させない。
 var spaced=new[]{0,0,1,1,1,0,1,0,1,0};
 Check(Enumerable.Range(0,10).Where(id=>spaced[id]==0).Select(id=>TeamPalette.MemberIndex(spaced,id)).Distinct().Count()==5,"noncontiguous team slots use different colors");
+
+
+// メニューの端・ページ切り替え・項目が減った場合の選択位置を確認する。
+var menuCursor=new MenuCursor();
+menuCursor.Move(-1,10);
+Check(menuCursor.Index==0,"menu cursor clamps at first item");
+for(int i=0;i<8;i++)menuCursor.Move(1,12);
+Check(menuCursor.Index==8 && menuCursor.Page(7)==1,"menu cursor follows next page");
+menuCursor.Move(10,12);
+Check(menuCursor.Index==11,"menu cursor clamps at last item");
+menuCursor.Select(menuCursor.Index,3);
+Check(menuCursor.Index==2,"menu cursor adjusts to removed rows");
+menuCursor.Reset();
+Check(menuCursor.Index==0 && menuCursor.Page(7)==0,"menu cursor resets for next tab");
