@@ -11,7 +11,7 @@ using UnityEngine;
 
 namespace BattleShrimpPlus
 {
-    [BepInPlugin(Id, "Battle Shrimp Plus (experimental)", "0.7.3")]
+    [BepInPlugin(Id, "Battle Shrimp Plus (experimental)", "0.7.4")]
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Id = "local.battleshrimp.plus";
@@ -111,6 +111,6 @@ namespace BattleShrimpPlus
             HarmonyMethod H(string name) => name == null ? null : new HarmonyMethod(AccessTools.Method(type,name) ?? throw new MissingMethodException(type.FullName,name));
             harmony.Patch(Game.Method(method),H(prefix),H(postfix),H(transpiler));
         }
-        private void OnDestroy() { OnlineBridge.Detach(); Enabled = false; harmony?.UnpatchSelf(); }
+        private void OnDestroy() { ShieldEffects.Dispose(); OnlineBridge.Detach(); Enabled = false; harmony?.UnpatchSelf(); }
     }
 }

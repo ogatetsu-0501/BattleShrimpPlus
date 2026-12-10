@@ -44,5 +44,18 @@ namespace BattleShrimpPlus
         }
         internal static Vector2 Position(object p) => Get<Rigidbody2D>(p,"rb").position;
         internal static string Label(object p) => Get<string>(p,"label");
+
+        // ゲーム本体と同じ命名規則を利用する。ローカル名・Steam名・CPU名を区別する。
+        internal static string PlayerName(object game,object player)
+        {
+            string name=Call<string>(game,"DisplayName",player);
+            if(string.IsNullOrWhiteSpace(name))name=Label(player);
+            return string.IsNullOrWhiteSpace(name)?"P"+(Id(player)+1):name;
+        }
+        internal static string PlayerName(object game,int id)
+        {
+            var player=Players(game).FirstOrDefault(p=>Id(p)==id);
+            return player==null?"P"+(id+1):PlayerName(game,player);
+        }
     }
 }

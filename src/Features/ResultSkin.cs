@@ -34,7 +34,7 @@ namespace BattleShrimpPlus
         {
             var style=new GUIStyle(GUI.skin.label);
             style.fontSize=size;style.fontStyle=bold?FontStyle.Bold:FontStyle.Normal;
-            style.alignment=alignment;style.wordWrap=false;style.clipping=TextClipping.Clip;
+            style.alignment=alignment;style.wordWrap=false;style.clipping=TextClipping.Clip;style.richText=false;
             style.padding=new RectOffset(0,0,0,0);
             if(bold)
             {
@@ -43,6 +43,32 @@ namespace BattleShrimpPlus
             }
             style.normal.textColor=color;
             GUI.Label(rect,text,style);
+        }
+        // 長いプレイヤーネームは文字数ではなく実際の描画幅で調整する。
+        internal static void FitText(Rect rect,string text,int size,Color color,bool bold=false,TextAnchor alignment=TextAnchor.MiddleLeft)
+        {
+            var style=new GUIStyle(GUI.skin.label);
+            style.fontStyle=bold?FontStyle.Bold:FontStyle.Normal;
+            style.richText=false;
+            style.wordWrap=false;
+            style.padding=new RectOffset();
+            style.fontSize=size;
+            var content=new GUIContent(text);
+            int minimum=Mathf.Min(12,size);
+            while(style.fontSize>minimum && style.CalcSize(content).x>rect.width)style.fontSize--;
+            if(style.CalcSize(content).x>rect.width)
+            {
+                // サロゲートペア・結合文字の途中で切らない。
+                var info=new System.Globalization.StringInfo(text);
+                int length=info.LengthInTextElements;
+                while(length>0)
+                {
+                    length--;
+                    content.text=info.SubstringByTextElements(0,length)+"…";
+                    if(style.CalcSize(content).x<=rect.width)break;
+                }
+            }
+            Text(rect,content.text,style.fontSize,color,bold,alignment);
         }
         internal static bool Button(Rect rect,string text,int size,bool muted)
         {

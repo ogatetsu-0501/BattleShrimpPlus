@@ -24,7 +24,7 @@ namespace BattleShrimpPlus
                     bool active=Time.time<r.ShieldUntil;
                     float left=Mathf.Max(0,r.ReadyAt-Time.time);
                     string status=active?"発動中":left>0?left.ToString("0.0")+"秒":"使用可能";
-                    GUILayout.Label($"P{id+1} シールド: {BattlePatches.ShieldKeys[id]} / R3（右スティック押込） [{status}]",GUI.skin.box);
+                    GUILayout.Label($"{Game.PlayerName(instance,p)} シールド: {BattlePatches.ShieldKeys[id]} / R3（右スティック押込） [{status}]",GUI.skin.box);
                 }
                 GUILayout.EndHorizontal();
             }

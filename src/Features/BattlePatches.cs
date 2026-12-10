@@ -328,6 +328,8 @@ namespace BattleShrimpPlus
                     if(ResultWindow.CanShow(__instance,state)) ResultWindow.Draw(__instance,state);
                     return;
                 }
+                // CPU・ローカル・リモートを区別せず、発動中の防御範囲を表示する。
+                ShieldEffects.Draw(__instance,state);
                 ShieldHints.Draw(__instance,state);
             }
             finally
