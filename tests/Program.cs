@@ -43,10 +43,10 @@ eight.NewRound();
 Check(eight.TryEndRound(),"next round accepts a new result");
 eight.Offer(0,true,teams);
 Check(eight.Choose(7,eight.Options(7)[0]),"next round can offer another buff");
-float baseHalf = MatchState.AreaHalf(2,0);
-float largeHalf = MatchState.AreaHalf(8,0);
+float baseHalf = MatchState.AreaHalf(3.06f,2,0);
+float largeHalf = MatchState.AreaHalf(3.06f,8,0);
 Check(Math.Abs(largeHalf*largeHalf/(baseHalf*baseHalf)-8)<0.0001f,"eight player map uses area not linear multiplier");
-Check(Math.Abs(MatchState.AreaHalf(8,1)-baseHalf)<0.0001f,"manual map area overrides automatic size");
+Check(Math.Abs(MatchState.AreaHalf(3.06f,8,1)-baseHalf)<0.0001f,"manual map area overrides automatic size");
 var tied = new MatchState();
 tied.Participants.UnionWith(new[]{2,6});
 Check(tied.Leaders().SequenceEqual(new[]{2,6}),"all tied K/D leaders are displayed");
@@ -215,3 +215,27 @@ top.NewRound();
 var topCommand=new WireCommand(top.MatchId,top.RoundNumber,9,WireAction.SkipBuff);
 Check(Wire.TryCommand(Wire.Encode(topCommand),out var decodedTop) &&
     Wire.Authorized(decodedTop,top,new[]{9}) && !Wire.Authorized(decodedTop,top,new[]{8}),"tenth player network command ownership");
+
+ 
+// 結果画面の進行は全選択が済んだあと、明示的な1回の操作だけ許可。
+var resultState=new MatchState();
+resultState.Participants.UnionWith(new[]{0,1});
+resultState.NewRound();
+Check(!resultState.RequestContinue(),"cannot proceed before result");
+resultState.TryEndRound();
+resultState.Offer(0,false,teams,new Random(23));
+Check(!resultState.RequestContinue(),"cannot proceed while loser choice pending");
+resultState.Skip(1);
+Check(resultState.RequestContinue() && resultState.ContinueRequested && !resultState.RequestContinue(),"explicit proceed once after skip");
+resultState.NewRound();
+Check(!resultState.ContinueRequested && !resultState.RequestContinue(),"next round clears proceed");
+foreach(int n in new[]{4,6,8,10})
+{
+    float original=3.06f;
+    float scaled=MatchState.AreaHalf(original,n,0);
+    Check(Math.Abs(scaled*scaled/(original*original)-MatchState.Area(n))<.0001f &&
+        Math.Abs(MatchState.AreaHalf(original,n,1)-original)<.0001f,"map scales actual vanilla area for "+n);
+}
+var identityPacket=Wire.Snapshot(resultState,0);
+Check(Wire.TrySnapshot(identityPacket,0,out _,out _,out var identityReplica) &&
+    identityReplica.MatchId==resultState.MatchId && identityReplica.RoundNumber==resultState.RoundNumber,"remote result identity is stable");

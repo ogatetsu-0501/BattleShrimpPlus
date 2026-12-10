@@ -173,8 +173,9 @@ namespace BattleShrimpPlus
         public readonly HashSet<int> Pending = new HashSet<int>();
         public readonly HashSet<int> DeathsThisRound = new HashSet<int>();
         public readonly HashSet<int> Participants = new HashSet<int>();
-        public Guid MatchId { get; } = Guid.NewGuid();
+        public Guid MatchId { get; private set; } = Guid.NewGuid();
         public int RoundNumber { get; private set; }
+        public void RestoreIdentity(Guid match,int round) { MatchId=match; RoundNumber=round; }
         public const int OfferCount = 3;
         private static readonly Buff[] AllBuffs = (Buff[])Enum.GetValues(typeof(Buff));
         private readonly byte[] offers = new byte[Capacity];
@@ -217,6 +218,15 @@ namespace BattleShrimpPlus
             return true;
         }
         public bool HasEnded { get; private set; }
+        public bool ContinueRequested { get; private set; }
+
+        // 全員の強化選択・辞退が確定してから、ホストの明示的な操作で次に進む。
+        public bool RequestContinue()
+        {
+            if (!HasEnded || Pending.Count != 0 || ContinueRequested) return false;
+            ContinueRequested = true;
+            return true;
+        }
         public bool Valid(int id) => id >= 0 && id < Capacity;
         // 同チーム判定は味方への弾の透過にも勝敗にも共通で使う。
         public static bool Allies(int a, int b, bool teams, int[] assignment) => teams && a >= 0 && b >= 0 && a < assignment.Length && b < assignment.Length && assignment[a] >= 0 && assignment[a] == assignment[b];
@@ -279,9 +289,9 @@ namespace BattleShrimpPlus
             return true;
         }
 
-        public static float AreaHalf(int players, int manualArea)
+        // 元ゲームが今回計算した半径を基準にする。面積倍率は縦横の平方根。
+        public static float AreaHalf(float baseHalf, int players, int manualArea)
         {
-            const float baseHalf = 3.06f * 0.7f;
             float area = manualArea == 0 ? Area(players) : manualArea;
             return baseHalf * (float)Math.Sqrt(area);
         }
@@ -294,6 +304,7 @@ namespace BattleShrimpPlus
             RoundNumber++;
             hasOffered = false;
             HasEnded = false;
+            ContinueRequested = false;
             foreach (var p in Records) p.ResetRound();
         }
     }

@@ -80,7 +80,7 @@ namespace BattleShrimpPlus
             if (!Plugin.Enabled || !Plugin.Online) return;
             __result += "-" + Wire.Version + "-" + ExtendedSlots.Capacity() + "-" +
                 (Plugin.Teams ? "t" : "f") + (Plugin.Buffs ? "b" : "n") + (Plugin.Replay ? "r" : "n") + "-" +
-                Plugin.ManualArea + "-" + Plugin.Tuning.CompatibilityKey;
+                Plugin.ManualArea + "-" + Plugin.Settings.TeamOneColor + "-" + Plugin.Settings.TeamTwoColor + "-" + Plugin.Tuning.CompatibilityKey;
         }
 
         // 4を一括置換せず、Steamの作成上限・満員判定だけを識別して変更する。
@@ -168,13 +168,17 @@ namespace BattleShrimpPlus
             if(action==WireAction.Shield)
             {
                 if(Game.Call<bool>(instance,"get_ResultActive") || !Game.Call<bool>(instance,"get_NavInBattle"))return;
-                if(Game.Entered(instance).Any(p=>Game.Id(p)==slot && Game.Get<bool>(p,"alive")))
-                    state.Records[slot].Activate(Time.time);
+                if(Game.Entered(instance).Any(p=>Game.Id(p)==slot && Game.Get<bool>(p,"alive")) &&
+                    state.Records[slot].Activate(Time.time)) Diagnostics.Shield(state,slot);
                 return;
             }
             if(!Game.Call<bool>(instance,"get_ResultActive") || Game.Get<bool>(instance,"_champion"))return;
-            if (action == WireAction.SkipBuff) state.Skip(slot);
-            else if (Wire.TryBuff(action,out var buff)) state.Choose(slot,buff);
+            if (action == WireAction.SkipBuff)
+            {
+                if(state.Skip(slot)) Diagnostics.Choice(state,slot,"skip");
+            }
+            else if (Wire.TryBuff(action,out var buff) && state.Choose(slot,buff))
+                Diagnostics.Choice(state,slot,buff.ToString());
         }
 
         internal static void Tick(object instance)
@@ -224,6 +228,7 @@ namespace BattleShrimpPlus
                 else if(sender==ServerId && Wire.TrySnapshot(bytes,Time.time,out var match,out var round,out var state,Plugin.Tuning))
                 {
                     remoteMatch=match;remoteRound=round;RemoteState=state;
+                    if(Game.DisplayActive(game))TeamColors.Apply(game,state);
                 }
             }
             catch(Exception ex) { Plugin.Log.LogWarning("Rejected room packet: "+ex.Message); }

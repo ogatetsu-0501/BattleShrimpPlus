@@ -139,6 +139,7 @@ namespace BattleShrimpPlus
                     {
                         // 防御した弾の爆発・閃光も無効化する。通常のウニは元の処理を維持する。
                         Game.Set(bullet,"blast",0f);Game.Set(bullet,"flash",0f);
+                        Diagnostics.ShieldBlocked(state,id,owner);
                         return true;
                     }
                 }

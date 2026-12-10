@@ -11,7 +11,7 @@ using UnityEngine;
 
 namespace BattleShrimpPlus
 {
-    [BepInPlugin(Id, "Battle Shrimp Plus (experimental)", "0.5.0")]
+    [BepInPlugin(Id, "Battle Shrimp Plus (experimental)", "0.6.0")]
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Id = "local.battleshrimp.plus";
@@ -62,12 +62,15 @@ namespace BattleShrimpPlus
                 OnlineBridge.Install(this);
                 Patch("EnterLobby",typeof(BattlePatches),postfix:"EnterLobby");
                 Patch("QuickFillCpus",typeof(BattlePatches),prefix:"AllowQuickFill");
-                Patch("ResetRound",typeof(BattlePatches),prefix:"ResetRound");
+                Patch("ResetRound",typeof(BattlePatches),prefix:"ResetRound",postfix:"AfterResetRound");
                 Patch("PickStagePattern",typeof(BattlePatches),prefix:"ScaleMap");
                 Patch("BeginBattle",typeof(BattlePatches),prefix:"BeginBattle");
                 Patch("CheckRoundEnd",typeof(BattlePatches),prefix:"CheckRoundEnd");
                 Patch("BeginRoundResult",typeof(BattlePatches),prefix:"TeamScore",postfix:"RoundResult");
                 Patch("UpdateRoundResult",typeof(BattlePatches),prefix:"WaitForChoices");
+                Patch("ProceedPressed",typeof(BattlePatches),prefix:"ProceedResult");
+                Patch("ApplyPlayerColors",typeof(TeamColors),postfix:"AfterVanillaColors");
+                Patch("BuildPlayers",typeof(Diagnostics),postfix:"AfterBuildPlayers");
                 Patch("EmitStatKill",typeof(BattlePatches),prefix:"Death");
                 Patch("ChipBulletMul",typeof(BattlePatches),postfix:"Size");
                 Patch("ChipDragMul",typeof(BattlePatches),postfix:"Range");
@@ -87,8 +90,10 @@ namespace BattleShrimpPlus
                 Patch("RamHit",typeof(BulletPatches),prefix:"FriendlyMelee");
                 Patch("Update",typeof(BattlePatches),prefix:"Tick");
                 Patch("OnGUI",typeof(BattlePatches),postfix:"Draw");
+                Patch("UpdateLobby",typeof(SettingsMenu),prefix:"AllowLobbyUpdate");
                 if (PlayerCapacity > 4) ExtendedSlots.Install(this);
                 Enabled = true;
+                Diagnostics.Settings();
                 Log.LogInfo("BattleShrimpPlus ready (experimental). Slots: " + PlayerCapacity + "; room sync: " + Online);
             }
             catch (Exception ex)

@@ -19,7 +19,7 @@ namespace BattleShrimpPlus
 
     public static class Wire
     {
-        public const string Version = "bsp-05";
+        public const string Version = "bsp-06";
         public const int CommandSize = 23;
         public const int MaxPacketSize = 512;
         private const byte CommandTag=1, SnapshotTag=2;
@@ -105,6 +105,7 @@ namespace BattleShrimpPlus
             reader.ReadByte();match=new Guid(reader.ReadBytes(16));round=reader.ReadInt32();
             if(round<0) return false;
             var parsed=new MatchState(tuning);
+            parsed.RestoreIdentity(match,round);
             var teams=new int[MatchState.Capacity];
             for(int id=0;id<MatchState.Capacity;id++)
             {

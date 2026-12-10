@@ -9,7 +9,8 @@ namespace BattleShrimpPlus
     {
         internal bool Teams, Online;
         internal int PlayerCapacity=4;
-        internal bool Buffs=true, Replay=true, ShowKd=true;
+        internal bool Buffs=true, Replay=true, ShowKd=true, DebugLog=true;
+        internal int TeamOneColor=0, TeamTwoColor=1;
         internal int ManualArea;
         internal BuffTuning Tuning=BuffTuning.Default;
 
@@ -22,6 +23,8 @@ namespace BattleShrimpPlus
         {
             if (!TeamDraft.IsCapacity(PlayerCapacity))
                 throw new InvalidOperationException("Select 4, 6, 8 or 10 player slots.");
+            if (TeamOneColor<0 || TeamOneColor>3 || TeamTwoColor<0 || TeamTwoColor>3 || TeamOneColor==TeamTwoColor)
+                throw new InvalidOperationException("チーム色は異なる2色を指定してください。");
             if (!new[]{0,1,2,4,8}.Contains(ManualArea))
                 throw new InvalidOperationException("Invalid map area.");
         }
@@ -69,6 +72,9 @@ namespace BattleShrimpPlus
             s.Replay=TransferValue("Rules","KillReplay",s.Replay,"Play final-kill replay",save);
             s.ShowKd=TransferValue("Rules","show-kd",s.ShowKd,"Show K/D in MOD HUD",save);
             s.ManualArea=TransferValue("Rules","AreaMultiplier",s.ManualArea,"0=auto, or 1/2/4/8",save);
+            s.DebugLog=TransferValue("General","debug-log",s.DebugLog,"Detailed diagnostic logging",save);
+            s.TeamOneColor=TransferValue("Rules","team-one-color",s.TeamOneColor,"0=blue,1=red,2=green,3=yellow",save);
+            s.TeamTwoColor=TransferValue("Rules","team-two-color",s.TeamTwoColor,"0=blue,1=red,2=green,3=yellow",save);
 
             var t=s.Tuning;
             int range=TransferValue("Buffs","range-percent",t.RangePercent,"Range per level (%)",save);
