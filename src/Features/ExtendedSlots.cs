@@ -1,5 +1,7 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -24,11 +26,62 @@ namespace BattleShrimpPlus
             foreach(string name in PerPlayerFields) Game.Field(Game.Type,name);
             foreach(string name in new[]{"KeySets","FallbackColors","CudColors"}) Game.Field(Game.Type,name);
             plugin.Patch("BuildPlayers",typeof(ExtendedSlots),prefix:nameof(PrepareArrays),transpiler:nameof(BuildPlayers));
+            plugin.Patch("EnterLobby",typeof(ExtendedSlots),prefix:nameof(BeforeLobby));
             plugin.Patch("ResetRound",typeof(ExtendedSlots),transpiler:nameof(ResetRound));
             plugin.Patch("SpawnOf",typeof(ExtendedSlots),prefix:nameof(SpawnOf));
             plugin.Patch("BuildRocks",typeof(ExtendedSlots),transpiler:nameof(BuildRocks));
             plugin.Patch("get_LocalNames",typeof(ExtendedSlots),transpiler:nameof(LocalNames));
         }
+        private sealed class RosterAttempt { internal bool Attempted; }
+        private static readonly ConditionalWeakTable<object,RosterAttempt> Attempts=new ConditionalWeakTable<object,RosterAttempt>();
+
+        // 元ゲームの初回生成がMOD起動より先だった場合、通常ロビーで不足枠だけ追加する。
+        // 既存プレイヤーやデバイス割当は保持し、生成結果が不正なら追加したオブジェクトだけ破棄する。
+        internal static void EnsureRoster(object instance)
+        {
+            if(!Plugin.Enabled || Plugin.PlayerCapacity<=4 || Game.Call<bool>(instance,"get_NetActive"))return;
+            if(Game.Get<bool>(instance,"_challengeLobby") || Game.Get<bool>(instance,"_trainingLobby"))return;
+            var list=Game.Get<IList>(instance,"_players");
+            int originalCount=list.Count;
+            if(originalCount==0 || originalCount>=Capacity())return;
+            if(Game.Get<GameObject>(instance,"_root")==null)return;
+            var attempt=Attempts.GetValue(instance,_=>new RosterAttempt());
+            if(attempt.Attempted)return;
+            attempt.Attempted=true;
+            Plugin.Log.LogInfo($"[BSP DEBUG] roster-repair begin original={originalCount} target={Capacity()}");
+            try
+            {
+                PrepareArrays(instance);
+                Game.Call(instance,"BuildPlayers");
+                bool valid=list.Count==Capacity() && Game.Players(instance).Select(Game.Id).SequenceEqual(Enumerable.Range(0,Capacity()));
+                if(!valid)throw new InvalidOperationException("BuildPlayers did not append the expected contiguous slots.");
+                for(int i=originalCount;i<list.Count;i++)
+                {
+                    var p=list[i];
+                    Game.Set(p,"kbSet",-1);
+                    Game.Set(p,"padId",0);
+                    Game.Call(instance,"ResetPlayerState",p);
+                    Game.Get<GameObject>(p,"root").SetActive(false);
+                }
+                Diagnostics.Roster(instance,"roster-repair-complete");
+            }
+            catch(Exception ex)
+            {
+                while(list.Count>originalCount)
+                {
+                    var p=list[list.Count-1];
+                    list.RemoveAt(list.Count-1);
+                    var root=Game.Get<GameObject>(p,"root");
+                    if(root!=null){root.SetActive(false);UnityEngine.Object.Destroy(root);}
+                }
+                Plugin.Log.LogError("[BSP DEBUG] roster-repair failed: "+ex);
+                Diagnostics.Roster(instance,"roster-repair-rollback");
+            }
+        }
+
+        internal static void BeforeLobby(object __instance) => EnsureRoster(__instance);
+        internal static int FirstNewSlot(object instance) => Plugin.Enabled ? Game.Get<IList>(instance,"_players").Count : 0;
+
         private static Array Expand(Array original,bool repeat)
         {
             int capacity=Capacity();
@@ -92,6 +145,15 @@ namespace BattleShrimpPlus
             if(store<1 || bound<store || bound+1>=code.Count || (code[bound+1].opcode!=OpCodes.Blt && code[bound+1].opcode!=OpCodes.Blt_S)) throw new InvalidOperationException("Unexpected BuildPlayers IL");
             code[bound].opcode=OpCodes.Call; code[bound].operand=AccessTools.Method(typeof(ExtendedSlots),nameof(Capacity));
             InsertBefore(code,store,new CodeInstruction(OpCodes.Ldarg_0),new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(ExtendedSlots),nameof(ExpandSpawns))));
+            // 元DLL IL_007a: ldc.i4.0 / stloc.3 / br。生成ループの開始位置を現在の枠数にする。
+            int start=code.FindIndex(i=>i.opcode==OpCodes.Stloc_3);
+            if(start<1 || code[start-1].opcode!=OpCodes.Ldc_I4_0 ||
+                (code[start+1].opcode!=OpCodes.Br && code[start+1].opcode!=OpCodes.Br_S))
+                throw new InvalidOperationException("Unexpected BuildPlayers loop initializer");
+            var load=code[start-1];
+            load.opcode=OpCodes.Ldarg_0;
+            load.operand=null;
+            code.Insert(start,new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(ExtendedSlots),nameof(FirstNewSlot))));
             int keys = code.FindIndex(i => i.opcode == OpCodes.Ldsfld && i.operand is FieldInfo f && f.Name == "KeySets");
             if (keys < 0) throw new InvalidOperationException("Missing BuildPlayers key array");
             var keyType = ((FieldInfo)code[keys].operand).FieldType;

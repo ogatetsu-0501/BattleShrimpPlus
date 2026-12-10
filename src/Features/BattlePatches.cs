@@ -125,7 +125,7 @@ namespace BattleShrimpPlus
             if (!state.AssignTeams(assignment)) return RejectStart(__instance,"Unable to assign balanced teams.");
             TeamColors.Apply(__instance,state);
             Diagnostics.Roster(__instance,"match-start");
-            Plugin.Log.LogInfo("Random teams: "+string.Join(",",entered.Select(id=>"P"+(id+1)+"="+TeamColors.Name(state.TeamOf(id)))));
+            Plugin.Log.LogInfo("Random teams: "+string.Join(",",entered.Select(id=>"P"+(id+1)+"=T"+(state.TeamOf(id)+1))));
             return true;
         }
         internal static bool TeamScore(object __instance,int winnerIdx)
@@ -238,6 +238,8 @@ namespace BattleShrimpPlus
         internal static readonly Key[] ShieldKeys = {Key.F1,Key.F2,Key.F3,Key.F4,Key.F5,Key.F6,Key.F7,Key.F8,Key.F9,Key.F10};
         internal static void Tick(object __instance)
         {
+            if(!Plugin.Enabled)return;
+            if(Game.Get<bool>(__instance,"_lobby")) ExtendedSlots.EnsureRoster(__instance);
             SettingsMenu.Tick(__instance);
             OnlineBridge.Tick(__instance);
             if (!Game.DisplayActive(__instance)) return;

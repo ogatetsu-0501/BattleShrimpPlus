@@ -11,7 +11,7 @@ using UnityEngine;
 
 namespace BattleShrimpPlus
 {
-    [BepInPlugin(Id, "Battle Shrimp Plus (experimental)", "0.6.0")]
+    [BepInPlugin(Id, "Battle Shrimp Plus (experimental)", "0.7.0")]
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Id = "local.battleshrimp.plus";
@@ -89,6 +89,7 @@ namespace BattleShrimpPlus
                 Patch("HammerHit",typeof(BulletPatches),prefix:"FriendlyMelee");
                 Patch("RamHit",typeof(BulletPatches),prefix:"FriendlyMelee");
                 Patch("Update",typeof(BattlePatches),prefix:"Tick");
+                Patch("OnGUI",typeof(TeamColors),prefix:"BeforeDraw");
                 Patch("OnGUI",typeof(BattlePatches),postfix:"Draw");
                 Patch("UpdateLobby",typeof(SettingsMenu),prefix:"AllowLobbyUpdate");
                 if (PlayerCapacity > 4) ExtendedSlots.Install(this);

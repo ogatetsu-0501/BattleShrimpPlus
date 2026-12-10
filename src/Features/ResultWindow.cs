@@ -1,14 +1,21 @@
+using System;
 using System.Linq;
 using UnityEngine;
 
 namespace BattleShrimpPlus
 {
-    // ラウンド終了時のみ表示。選択が全て確定するまでホストは進行できない。
+    // 元ゲームの濃紺HUD、太字の日本語、チーム色を使う。画像に頼らず操作可能なUIとして描画。
     internal static class ResultWindow
     {
         private static Vector2 scroll;
         private static int round=-1;
-        private static System.Guid match;
+        private static Guid match;
+        private static int focusedSlot=-1;
+        private const float Width=940f,Height=590f;
+        private static readonly Color White=new Color(.95f,.98f,1f);
+        private static readonly Color Muted=new Color(.68f,.79f,.86f);
+        private static readonly Color Aqua=new Color(.37f,.86f,1f);
+        private static readonly Color Gold=new Color(1f,.85f,.42f);
 
         internal static bool CanShow(object instance,MatchState state)
         {
@@ -17,64 +24,138 @@ namespace BattleShrimpPlus
             return Time.unscaledTime>=Game.Get<float>(instance,"_resultStartTime");
         }
 
+        // 表示解像度に応じてUI全体を拡縮し、元HUDと下部のMCを隠さない。
         internal static void Draw(object instance,MatchState state)
         {
             if(match!=state.MatchId || round!=state.RoundNumber)
             {
-                match=state.MatchId;round=state.RoundNumber;scroll=Vector2.zero;
+                match=state.MatchId;round=state.RoundNumber;scroll=Vector2.zero;focusedSlot=-1;
             }
             bool champion=Game.Get<bool>(instance,"_champion");
             int winner=Game.Get<int>(instance,"_roundWinner");
-            float width=Mathf.Min(620,Screen.width-24),height=Mathf.Min(530,Screen.height-24);
-            if(width<=0 || height<=0)return;
-            var rect=new Rect((Screen.width-width)/2,(Screen.height-height)/2,width,height);
-            var old=GUI.color;
-            GUI.color=new Color(0.035f,0.055f,0.085f,0.97f);
-            GUI.DrawTexture(rect,Texture2D.whiteTexture);
-            GUI.color=old;
-            GUILayout.BeginArea(rect,GUI.skin.box);
+            int winningTeam=state.TeamOf(winner);
+            float scale=Mathf.Min(Screen.width*.83f/Width,Screen.height*.74f/Height);
+            if(scale<=0)return;
+            var oldMatrix=GUI.matrix;
+            var oldColor=GUI.color;
+            var oldContent=GUI.contentColor;
+            var oldBackground=GUI.backgroundColor;
+            GUI.color=Color.white;GUI.contentColor=Color.white;GUI.backgroundColor=Color.white;
+            GUI.matrix=Matrix4x4.TRS(new Vector3((Screen.width-Width*scale)/2,(Screen.height-Height*scale)/2,0),
+                Quaternion.identity,new Vector3(scale,scale,1));
             try
             {
-                GUILayout.Label(champion?"最終結果":"ラウンド結果");
-                string winnerName=winner<0?"引き分け":state.TeamOf(winner)>=0?TeamColors.Name(state.TeamOf(winner)):"P"+(winner+1);
-                GUILayout.Label(winnerName+(winner<0?"":" の勝利"));
-                if(champion && Plugin.ShowKd)
-                    GUILayout.Label("K/D 1位: "+string.Join(", ",state.Leaders().Select(id=>"P"+(id+1)+" ("+state.Records[id].Kd.ToString("0.00")+")")));
-                scroll=GUILayout.BeginScrollView(scroll);
-                try
+                DrawPanel(champion,winner,winningTeam,state);
+                DrawTable(instance,state);
+                DrawChoices(instance,state,champion);
+                DrawFooter(instance,state,champion);
+            }
+            finally
+            {
+                GUI.matrix=oldMatrix;GUI.color=oldColor;GUI.contentColor=oldContent;GUI.backgroundColor=oldBackground;
+            }
+        }
+
+        private static void DrawPanel(bool champion,int winner,int team,MatchState state)
+        {
+            // 元ゲームの上部バーと同じ暗色を基調に、太い見出しと細いアクセントだけを置く。
+            ResultSkin.Fill(new Rect(4,7,Width,Height),new Color(0,0,0,.42f));
+            ResultSkin.Fill(new Rect(0,0,Width,Height),new Color(.035f,.09f,.145f,.99f));
+            ResultSkin.Fill(new Rect(0,0,Width,5),TeamColors.Accent(team));
+            ResultSkin.Fill(new Rect(0,5,Width,66),new Color(.055f,.14f,.205f));
+            for(int y=8;y<70;y+=6)
+                ResultSkin.Fill(new Rect(0,y,Width,1),new Color(0,0,0,.13f));
+
+            ResultSkin.Text(new Rect(24,12,500,28),champion?"MATCH RESULT":"ROUND "+state.RoundNumber,17,Aqua,true);
+            ResultSkin.Text(new Rect(24,35,500,30),champion?"最終結果":"ラウンド結果",25,White,true);
+            string winnerName=winner<0?"引き分け":team>=0?TeamColors.Name(team)+"の勝利":"P"+(winner+1)+" の勝利";
+            ResultSkin.Text(new Rect(485,8,430,56),winnerName,29,team>=0?TeamColors.Accent(team):Gold,true,TextAnchor.MiddleRight);
+        }
+
+        private static void DrawTable(object instance,MatchState state)
+        {
+            int[] ids=state.Participants.OrderBy(id=>state.TeamOf(id)).ThenBy(id=>id).ToArray();
+            int columns=ids.Length>5?2:1;
+            float cardWidth=columns==1?888f:438f;
+            float rowHeight=columns==1?36f:43f;
+            ResultSkin.Text(new Rect(26,78,500,26),"対戦成績",19,White,true);
+            if(Plugin.ShowKd)
+                ResultSkin.Text(new Rect(520,78,394,26),"K/D首位  "+string.Join(" / ",state.Leaders().Select(id=>"P"+(id+1))),16,Gold,true,TextAnchor.MiddleRight);
+
+            // 最大10人でも同じ画面に収める。チーム別に並び、強化を選ぶ欄とは分離する。
+            GUI.BeginGroup(new Rect(26,108,888,224));
+            try
+            {
+                for(int i=0;i<ids.Length;i++)
                 {
-                    foreach(int id in state.Participants.OrderBy(id=>state.TeamOf(id)).ThenBy(id=>id))
-                    {
-                        var record=state.Records[id];
-                        int team=state.TeamOf(id);
-                        string name=team>=0?TeamColors.Name(team)+" P"+(id+1):"P"+(id+1);
-                        var previous=GUI.contentColor;
-                        if(team>=0)GUI.contentColor=TeamColors.ColorOf(team,id);
-                        GUILayout.Label(name+(Plugin.ShowKd?$"  K/D {record.Kills}/{record.Deaths} ({record.Kd:0.00})":""));
-                        GUI.contentColor=previous;
-                        if(Plugin.Buffs) GUILayout.Label($"射程 Lv.{record.Range} / 弾サイズ Lv.{record.Size} / 弾速 Lv.{record.BulletSpeed} / 連射 Lv.{record.FireRate} / シールド Lv.{record.Shield}");
-                        if(champion || !state.Pending.Contains(id) || !OnlineBridge.IsLocal(instance,id))continue;
-                        GUILayout.Label("強化を1つ選択してください");
-                        var options=state.Options(id);
-                        string[] keys={"←","↑","→"};
-                        GUILayout.BeginHorizontal();
-                        for(int i=0;i<options.Length;i++)
-                            if(GUILayout.Button(keys[i]+" "+BattlePatches.BuffLabel(options[i])))
-                                OnlineBridge.Submit(instance,id,Wire.ToAction(options[i]));
-                        GUILayout.EndHorizontal();
-                        if(GUILayout.Button("↓ 何も取得しない"))OnlineBridge.Submit(instance,id,WireAction.SkipBuff);
-                    }
-                }
-                finally { GUILayout.EndScrollView(); }
-                bool authority=Game.Active(instance);
-                if(!authority) GUILayout.Label("ホストの進行を待っています。");
-                else if(state.Pending.Count!=0)GUILayout.Label("強化選択待ち: "+state.Pending.Count+"人");
-                else if(GUILayout.Button(champion?"ロビーに戻る":"次に進む",GUILayout.Height(36)))
-                {
-                    if(state.RequestContinue()) Diagnostics.Continue(state);
+                    int id=ids[i],team=state.TeamOf(id);
+                    var record=state.Records[id];
+                    int column=columns==1?0:i/5;
+                    int row=i%5;
+                    var rect=new Rect(column*(cardWidth+12),row*(rowHeight+2),cardWidth,rowHeight);
+                    DrawPlayer(instance,state,id,team,record,rect,columns==2);
                 }
             }
-            finally { GUILayout.EndArea(); }
+            finally {GUI.EndGroup();}
+        }
+
+        private static void DrawPlayer(object instance,MatchState state,int id,int team,PlayerRecord record,Rect rect,bool compact)
+        {
+            Color accent=TeamColors.Accent(team);
+            ResultSkin.Fill(rect,new Color(.07f,.165f,.235f));
+            ResultSkin.Fill(new Rect(rect.x,rect.y,4,rect.height),accent);
+            var player=Game.Players(instance).FirstOrDefault(p=>Game.Id(p)==id);
+            string label=player==null?"P"+(id+1):Game.Label(player);
+            if(string.IsNullOrWhiteSpace(label))label="P"+(id+1);
+            if(label.Length>14)label=label.Substring(0,14);
+            float nameWidth=compact?126:194;
+            string name=(team>=0?TeamColors.Names[TeamColors.Index(team)]+"  ":"")+label;
+            ResultSkin.Text(new Rect(rect.x+12,rect.y,nameWidth,rect.height),name,compact?15:19,accent,true);
+            if(Plugin.ShowKd)
+                ResultSkin.Text(new Rect(rect.x+nameWidth+15,rect.y,compact?104:150,rect.height),
+                    $"{record.Kills}/{record.Deaths} ({record.Kd:0.00})",compact?14:18,White,true);
+            if(!Plugin.Buffs)return;
+            string levels=compact?$"射{record.Range} 弾{record.Size} 速{record.BulletSpeed} 連{record.FireRate} 盾{record.Shield}":
+                $"射程 {record.Range}   弾サイズ {record.Size}   弾速 {record.BulletSpeed}   連射 {record.FireRate}   シールド {record.Shield}";
+            float start=compact?246:374;
+            ResultSkin.Text(new Rect(rect.x+start,rect.y,rect.width-start-8,rect.height),levels,compact?13:17,Muted);
+        }
+
+        private static void DrawChoices(object instance,MatchState state,bool champion)
+        {
+            if(champion || !Plugin.Buffs)return;
+            var waiting=state.Pending.Where(id=>OnlineBridge.IsLocal(instance,id)).OrderBy(id=>id).ToArray();
+            if(!waiting.Contains(focusedSlot))focusedSlot=waiting.Length==0?-1:waiting[0];
+            if(focusedSlot<0)
+            {
+                ResultSkin.Text(new Rect(26,355,888,52),state.Pending.Count==0?"強化選択完了":"ほかのプレイヤーの選択を待っています。",22,Muted,true,TextAnchor.MiddleCenter);
+                return;
+            }
+            int id=focusedSlot;
+            ResultSkin.Text(new Rect(26,335,888,34),$"P{id+1}  強化を1つ選択",24,White,true);
+            var options=state.Options(id);
+            string[] keys={"←","↑","→"};
+            for(int i=0;i<options.Length;i++)
+            {
+                float x=26+i*300;
+                if(ResultSkin.Button(new Rect(x,376,288,82),keys[i]+"  "+BattlePatches.BuffLabel(options[i]),19,false))
+                    OnlineBridge.Submit(instance,id,Wire.ToAction(options[i]));
+            }
+            if(ResultSkin.Button(new Rect(280,470,380,39),"↓  何も取得しない",17,true))
+                OnlineBridge.Submit(instance,id,WireAction.SkipBuff);
+        }
+
+        private static void DrawFooter(object instance,MatchState state,bool champion)
+        {
+            ResultSkin.Fill(new Rect(26,522,888,1),new Color(.24f,.41f,.50f));
+            if(!Game.Active(instance))
+                ResultSkin.Text(new Rect(26,534,888,40),"ホストの進行を待っています。",19,Muted,true,TextAnchor.MiddleCenter);
+            else if(state.Pending.Count!=0)
+                ResultSkin.Text(new Rect(26,534,888,40),"強化選択待ち: "+state.Pending.Count+"人",19,Gold,true,TextAnchor.MiddleCenter);
+            else if(ResultSkin.Button(new Rect(640,535,274,40),champion?"ロビーに戻る  ›":"次に進む  ›",20,false))
+            {
+                if(state.RequestContinue())Diagnostics.Continue(state);
+            }
         }
     }
 }

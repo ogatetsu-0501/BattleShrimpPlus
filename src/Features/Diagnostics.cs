@@ -64,13 +64,14 @@ namespace BattleShrimpPlus
         {
             if(!Enabled)return;
             var state=Plugin.State(instance);
+            if(state.RoundNumber<=0)return;
             int id=Game.Id(p),weapon=Game.Get<int>(p,"weapon");
             if(First(state,$"{id}/{weapon}/{metric}"))
                 Log($"effect round={state.RoundNumber} P{id+1} weapon={weapon} {metric}: {before:0.000} -> {after:0.000}");
         }
         internal static void CameraOnce(object instance,MatchState state)
         {
-            if(!Enabled || !Game.Call<bool>(instance,"get_NavInBattle"))return;
+            if(!Enabled || state.RoundNumber<=0 || !Game.Call<bool>(instance,"get_NavInBattle"))return;
             var camera=Camera.main;
             if(camera!=null && First(state,"camera"))
                 Log($"camera round={state.RoundNumber} orthographicSize={camera.orthographicSize:0.000} aspect={camera.aspect:0.000} areaHalf={Game.Get<float>(instance,"_areaHalf"):0.000}");
