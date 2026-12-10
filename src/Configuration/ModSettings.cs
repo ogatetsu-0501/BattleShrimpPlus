@@ -7,7 +7,9 @@ namespace BattleShrimpPlus
     // メニューの編集中データと有効な設定を分離する。
     internal sealed class ModSettings
     {
-        internal bool Teams, Online;
+        internal bool Teams;
+        // プライベート対戦を初期状態から利用可能にする。保存済み設定は尊重する。
+        internal bool Online=true;
         internal int PlayerCapacity=4;
         internal bool Buffs=true, Replay=true, ShowKd=true, DebugLog=true;
         internal int TeamOneColor=0, TeamTwoColor=1;
@@ -67,7 +69,7 @@ namespace BattleShrimpPlus
             bool oldEight=config.Bind("Experimental","EightPlayers",false,"Legacy setting; use player-capacity").Value;
             int capacity=save ? s.PlayerCapacity : oldEight ? 8 : 4;
             s.PlayerCapacity=TransferValue("Experimental","player-capacity",capacity,"4/6/8/10 slots; restart required",save);
-            s.Online=TransferValue("Experimental","PrivateOnline",s.Online,"Private online rooms; restart required",save);
+            s.Online=TransferValue("Experimental","PrivateOnline",s.Online,"Private online rooms; enabled by default; restart required",save);
             s.Buffs=TransferValue("Rules","LoserBuffs",s.Buffs,"Enable loser upgrades",save);
             s.Replay=TransferValue("Rules","KillReplay",s.Replay,"Play final-kill replay",save);
             s.ShowKd=TransferValue("Rules","show-kd",s.ShowKd,"Show K/D in MOD HUD",save);
