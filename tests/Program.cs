@@ -366,3 +366,12 @@ Check(ScoreLayout.Cells(10,1000,92).Length==10 &&
 Check(ScoreLayout.TeamWins(new[]{0,2,4},new[]{3,1,3,0,3})==3,"team wins are not multiplied by membership");
 Check(ScoreLayout.TeamWins(new[]{1,3},new[]{0,4,0,3})==4,"team score uses shared maximum");
 Check(ScoreLayout.TeamWins(Array.Empty<int>(),new[]{1,2})==0,"empty team score fallback");
+
+
+// 解析した2種類のDLLのみを許可し、未知・欠損・短縮ハッシュでは動作させない。
+Check(GameCompatibility.IsSupported(GameCompatibility.PreviousHash),"previous game DLL remains supported");
+Check(GameCompatibility.IsSupported(GameCompatibility.CurrentHash),"new game DLL is supported");
+Check(GameCompatibility.IsSupported(GameCompatibility.CurrentHash.ToUpperInvariant()),"game DLL hash comparison ignores case");
+Check(!GameCompatibility.IsSupported(new string('0',64)) &&
+    !GameCompatibility.IsSupported(null) && !GameCompatibility.IsSupported(GameCompatibility.CurrentHash.Substring(0,8)),
+    "unknown and incomplete game DLL hashes rejected");

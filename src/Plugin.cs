@@ -11,11 +11,10 @@ using UnityEngine;
 
 namespace BattleShrimpPlus
 {
-    [BepInPlugin(Id, "Battle Shrimp Plus (experimental)", "0.8.2")]
+    [BepInPlugin(Id, "Battle Shrimp Plus (experimental)", "0.8.3")]
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Id = "local.battleshrimp.plus";
-        private const string ExpectedHash = "8b8f95f463e531ec0c17bf28d1da5a563bdd84ac13e59593f6ec7fc1d7cd2a8c";
         internal static bool Enabled;
         internal static ModSettings Settings { get; private set; }
         internal static SettingsStore Store { get; private set; }
@@ -53,7 +52,8 @@ namespace BattleShrimpPlus
                 using (var file = File.OpenRead(path))
                 {
                     string actual = BitConverter.ToString(sha.ComputeHash(file)).Replace("-","").ToLowerInvariant();
-                    if (actual != ExpectedHash) throw new InvalidOperationException("Unsupported game DLL: " + actual);
+                    if (!GameCompatibility.IsSupported(actual)) throw new InvalidOperationException("Unsupported game DLL: " + actual);
+                    Logger.LogInfo("Verified supported game DLL: " + actual);
                 }
                 Store = new SettingsStore(Config);
                 Settings = Store.Load();

@@ -19,7 +19,13 @@ $required = @(
 # ゲームの版と依存DLLが一致しているかを確認する。
 foreach ($path in $required) { if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing: $path" } }
 $hash = (Get-FileHash -LiteralPath (Join-Path $managed 'Assembly-CSharp.dll') -Algorithm SHA256).Hash.ToLowerInvariant()
-if ($hash -ne '8b8f95f463e531ec0c17bf28d1da5a563bdd84ac13e59593f6ec7fc1d7cd2a8c') { throw "Unsupported game DLL: $hash" }
+# 実行時と同じ定義から許可ハッシュを読み取る。未解析版のチェックを解除しない。
+$compatibilitySource = Join-Path $PSScriptRoot 'src\GameCompatibility.cs'
+$source = Get-Content -LiteralPath $compatibilitySource -Raw
+$supportedHashes = @([regex]::Matches($source, 'public const string (?:PreviousHash|CurrentHash) = "([0-9a-f]{64})";') |
+    ForEach-Object { $_.Groups[1].Value })
+if ($supportedHashes.Count -ne 2 -or $hash -notin $supportedHashes) { throw "Unsupported game DLL: $hash" }
+Write-Host "Verified supported game DLL: $hash"
 if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) { throw '.NET SDK is required.' }
 # ルールの単体テストに通ったときだけMODをビルドする。
 $testProject = Join-Path $PSScriptRoot 'tests\Rules.Tests.csproj'

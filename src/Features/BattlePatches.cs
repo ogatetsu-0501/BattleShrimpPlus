@@ -83,7 +83,10 @@ namespace BattleShrimpPlus
             if (state.HasEnded) return false;
             foreach (var p in entered) state.Participants.Add(Game.Id(p));
             if (!state.HasTeams) return true;
-            var alive = entered.Where(p => Game.Get<bool>(p,"alive")).Select(Game.Id);
+            var alive = entered.Where(p => Game.Get<bool>(p,"alive")).Select(Game.Id).ToArray();
+            // 新旧DLLの通常の0人・1人生存判定はゲーム自身に委ねる。
+            // 新DLLの同時撃破待ち（_finishDraw / dyingT）も維持する。
+            if (alive.Length <= 1) return true;
             int? winner = state.ResolveWinner(alive, true, state.TeamAssignment);
             if (winner.HasValue) Game.Call(__instance,"BeginRoundResult",winner.Value);
             return false;
