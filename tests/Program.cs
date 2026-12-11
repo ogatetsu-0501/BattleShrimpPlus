@@ -334,3 +334,35 @@ var onlyRange=new MatchState(enabledBuffMask:1);
 onlyRange.Participants.Add(0);
 Check(!onlyRange.RestoreOffer(0,4) && onlyRange.RestoreOffer(0,1) && !onlyRange.Choose(0,Buff.Shield),
     "disabled shield cannot be restored or selected");
+
+
+// 上部HUDの高さ・最大列数・中央寄せ・点の横幅を全参加人数と複数画面幅で検証する。
+for(int count=2;count<=10;count++)
+{
+    foreach(float screenWidth in new[]{320f,640f,1280f,1920f,3440f})
+    {
+        float height=ScoreLayout.OriginalHeight;
+        var cells=ScoreLayout.Cells(count,screenWidth,height);
+        int rows=count<=5?1:2;
+        Check(cells.Length==count && cells.All(c=>c.X>=-.001f && c.Y>=0 &&
+            c.X+c.Width<=screenWidth+.001f && c.Y+c.Height<=height+.001f) &&
+            cells.Select(c=>c.Y).Distinct().Count()==rows &&
+            cells.GroupBy(c=>c.Y).All(row=>row.Count()<=5 &&
+                Math.Abs(row.Min(c=>c.X)+row.Max(c=>c.X+c.Width)-screenWidth)<.001f),
+            $"score HUD bounds {count}/{screenWidth}");
+        foreach(int target in new[]{1,3,5,10,20})
+        {
+            var cell=cells[0];
+            float width=cell.Width*.88f;
+            float diameter=ScoreLayout.DotDiameter(width,cell.Height*.5f,target);
+            Check(diameter>=0 && diameter<=cell.Height*.5f &&
+                diameter*(target+(target-1)*.25f)<=width+.001f,
+                $"score dot bounds {count}/{screenWidth}/{target}");
+        }
+    }
+}
+Check(ScoreLayout.Cells(10,1000,92).Length==10 &&
+    ScoreLayout.Cells(10,1000,92)[5].Y==46,"ten slots are five columns by two rows");
+Check(ScoreLayout.TeamWins(new[]{0,2,4},new[]{3,1,3,0,3})==3,"team wins are not multiplied by membership");
+Check(ScoreLayout.TeamWins(new[]{1,3},new[]{0,4,0,3})==4,"team score uses shared maximum");
+Check(ScoreLayout.TeamWins(Array.Empty<int>(),new[]{1,2})==0,"empty team score fallback");
