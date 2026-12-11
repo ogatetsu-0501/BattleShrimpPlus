@@ -375,3 +375,18 @@ Check(GameCompatibility.IsSupported(GameCompatibility.CurrentHash.ToUpperInvaria
 Check(!GameCompatibility.IsSupported(new string('0',64)) &&
     !GameCompatibility.IsSupported(null) && !GameCompatibility.IsSupported(GameCompatibility.CurrentHash.Substring(0,8)),
     "unknown and incomplete game DLL hashes rejected");
+
+
+// 新規設定と初期設定ボタンが使用する同じ設定クラスを検証する。
+var defaults084=new ModSettings();
+defaults084.Validate();
+Check(defaults084.PlayerCapacity==8 && defaults084.Teams && defaults084.TeamCount==2 &&
+    defaults084.Online && !defaults084.Buffs && defaults084.EffectiveBuffMask==0 &&
+    defaults084.Replay && defaults084.ManualArea==0,"default match settings match user log");
+Check(defaults084.Tuning.CompatibilityKey=="100-100-100-100-10-100-15-20-35","default tuning matches user log");
+Check(defaults084.ShowKd && defaults084.DebugLog && defaults084.TeamOneColor==0 &&
+    defaults084.TeamTwoColor==1 && defaults084.BuffMask==MatchState.AllBuffMask,"unreported settings preserve previous defaults");
+var changedDefaults=defaults084.Copy();
+changedDefaults.Buffs=true;
+Check(changedDefaults.EffectiveBuffMask==MatchState.AllBuffMask && defaults084.EffectiveBuffMask==0,
+    "enabling buffs retains all upgrade choices without modifying defaults");

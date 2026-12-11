@@ -1,4 +1,4 @@
-# BattleShrimpPlus 0.8.3 — 開発版（実機未検証）
+# BattleShrimpPlus 0.8.4 — 開発版（実機未検証）
 
 アップロードされた BATTLE SHRIMP Playtest の Assembly-CSharp.dll に合わせた BepInEx 5 / HarmonyX の C# ソースです。**実験版であり、Windows実機およびSteamでの動作は未検証です。** 公開参照ライブラリを用いたCIビルドを追加しています。実ゲームとの互換性・起動を確認してから使用してください。元のゲームファイル・セーブデータは同梱していません。
 
@@ -39,11 +39,11 @@ Enabled = true
 [Rules]
 Teams = true
 
-LoserBuffs = true
+LoserBuffs = false
 KillReplay = true
 AreaMultiplier = 0
 [Experimental]
-player-capacity = 10
+player-capacity = 8
 PrivateOnline = true
 ```
 
@@ -152,3 +152,8 @@ CIではさらに `UsePublicReferences=true` で全MODソースをコンパイ�
 - パッチ対象48メソッドのILを比較。SpawnBulletにcharge引数が追加されたがp/velは維持。UpdateBulletsの味方除外1箇所、UrchinAt呼出1箇所とBulletのlocal 2、CPUターゲット・近接攻撃・Steam人数上限・スポーン・リプレイ・DrawRoundStandingsの挿入条件を確認した。
 - 新DLLは同時撃破時の決着待ちを追加しているため、チーム戦でも生存者0〜1人時は元のCheckRoundEndに委ねる。複数生存時のチーム勝利判定は従来通り。
 - ゲームDLLそのものは公開リポジトリに含めない。静的比較と公開参照ビルドであり、Windows実機・新しいチャージ攻撃・Steam接続は未検証。
+
+## v0.8.4 初期設定変更
+- 新規設定・初期設定ボタンの既定値: 最大8人、2チーム戦ON、敗者強化OFF、プライベートオンラインON、キルリプレイON、面積自動。射程・弾サイズ・弾速・連射速度の強化率は100%、シールドの数値は従来通り。既存の保存済み設定は維持する。
+- 設定の初期値を共通のUnity非依存クラスへ分離しテスト対象に追加。人数設定の読み込みも新しい初期値を参照する。
+- 8枠の生成失敗ログに対応するため、必要な長さに満たない配列を拡張し、BuildPlayersの静的色配列参照直後に拡張処理を追加。生成前の配列長をログ出力する。実際の例外原因は未確定であり、実機再検証が必要。

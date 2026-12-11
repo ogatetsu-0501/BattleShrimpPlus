@@ -52,6 +52,7 @@ namespace BattleShrimpPlus
             try
             {
                 PrepareArrays(instance);
+                LogBuildArrays(instance);
                 Game.Call(instance,"BuildPlayers");
                 bool valid=list.Count==Capacity() && Game.Players(instance).Select(Game.Id).SequenceEqual(Enumerable.Range(0,Capacity()));
                 if(!valid)throw new InvalidOperationException("BuildPlayers did not append the expected contiguous slots.");
@@ -104,7 +105,8 @@ namespace BattleShrimpPlus
             foreach(string name in PerPlayerFields)
             {
                 var field=Game.Field(Game.Type,name);
-                if (field.GetValue(__instance) is Array source && source.Length==4) field.SetValue(__instance,Expand(source,source.GetType().GetElementType().IsValueType));
+                if (field.GetValue(__instance) is Array source && source.Length<Capacity())
+                    field.SetValue(__instance,Expand(source,source.GetType().GetElementType().IsValueType));
             }
             foreach(string name in new[]{"FallbackColors","CudColors"})
             {
@@ -115,6 +117,23 @@ namespace BattleShrimpPlus
                 if(!ReferenceEquals(source,colors))field.SetValue(null,colors);
             }
             TeamColors.InitializeExtraPalette(__instance);
+        }
+        // BuildPlayersは静的readonlyの色配列を直接読む。ロード時点でも拡張し、
+        // 古い参照が残っている場合に追加枠が範囲外にならないようにする。
+        internal static Color[] BuildColorArray(Color[] original)
+        {
+            if(!Plugin.Enabled || Capacity()<=4)return original;
+            var colors=(Color[])Expand(original,true);
+            for(int id=4;id<Math.Min(colors.Length,MatchState.Capacity);id++)colors[id]=TeamColors.Individual(id);
+            return colors;
+        }
+        private static void LogBuildArrays(object instance)
+        {
+            if(!Plugin.Settings.DebugLog)return;
+            var design=Game.Get<Color[]>(instance,"_designColors");
+            string LengthOf(string name) =>
+                (Game.Field(Game.Type,name).GetValue(null) as Array)?.Length.ToString() ?? "null";
+            Plugin.Log.LogInfo($"[BSP DEBUG] build-arrays target={Capacity()} design={design?.Length} keys={LengthOf("KeySets")} fallback={LengthOf("FallbackColors")} cud={LengthOf("CudColors")}");
         }
         internal static Vector2[] ExpandSpawns(Vector2[] original,object game)
         {
@@ -157,6 +176,16 @@ namespace BattleShrimpPlus
             if (keys < 0) throw new InvalidOperationException("Missing BuildPlayers key array");
             var keyType = ((FieldInfo)code[keys].operand).FieldType;
             InsertBefore(code,keys+1,new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(ExtendedSlots),nameof(BuildKeySets))),new CodeInstruction(OpCodes.Castclass,keyType));
+            // 新旧DLLともにFallbackColorsとCudColorsはそれぞれ1箇所で参照する。
+            int colors=0;
+            for(int i=0;i<code.Count;i++)
+            {
+                if(code[i].opcode!=OpCodes.Ldsfld || !(code[i].operand is FieldInfo field) ||
+                    (field.Name!="FallbackColors" && field.Name!="CudColors"))continue;
+                code.Insert(i+1,new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(ExtendedSlots),nameof(BuildColorArray))));
+                colors++;i++;
+            }
+            if(colors!=2)throw new InvalidOperationException("Unexpected BuildPlayers color arrays: "+colors);
             return IlTools.LongBranches(code);
         }
         internal static IEnumerable<CodeInstruction> ResetRound(IEnumerable<CodeInstruction> instructions)
