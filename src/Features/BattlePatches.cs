@@ -15,23 +15,27 @@ namespace BattleShrimpPlus
         {
             var state = Plugin.State(__instance);
             bool authority = Game.Call<bool>(__instance,"get_Authority");
-            if (Plugin.Enabled && authority && state.AutoCpuSlot.HasValue)
-            {
-                int id = state.AutoCpuSlot.Value;
-                var cpu = Game.Players(__instance).FirstOrDefault(p => Game.Id(p)==id && Game.Get<bool>(p,"cpu"));
-                if (cpu != null)
-                {
-                    Game.Call(__instance,"ToggleCpu",id);
-                    Game.Set(cpu,"netName","");
-                }
-            }
+            if (Plugin.Enabled && authority) RemoveAutoCpus(__instance,state);
             Plugin.Clear(__instance);
             OnlineBridge.ClearRound();
             TeamColors.Restore(__instance);
             Diagnostics.Roster(__instance,"lobby");
         }
 
-        // チーム戦では元ゲームの全枠CPU補充を抑え、必要な1体だけを追加する。
+        // 自動追加したCPUだけを解除し、手動で追加したCPUは維持する。
+        private static void RemoveAutoCpus(object instance,MatchState state)
+        {
+            foreach(int id in state.AutoCpuSlots)
+            {
+                var cpu=Game.Players(instance).FirstOrDefault(p=>Game.Id(p)==id && Game.Get<bool>(p,"cpu"));
+                if(cpu==null)continue;
+                Game.Call(instance,"ToggleCpu",id);
+                Game.Set(cpu,"netName","");
+            }
+            state.AutoCpuSlots.Clear();
+        }
+
+        // チーム戦では元ゲームの全枠CPU補充を抑え、必要な分だけを追加する。
         internal static bool AllowQuickFill(object __instance) =>
             !Plugin.Enabled || !Plugin.Teams || Game.Get<bool>(__instance,"_challengeLobby") ||
             Game.Get<bool>(__instance,"_trainingLobby");
@@ -116,27 +120,38 @@ namespace BattleShrimpPlus
                     if (pair.Value is IEnumerable owned)
                         reserved.UnionWith(owned.Cast<int>());
             }
-            if (entered.Length % TeamDraft.TeamCount != 0)
+            int teamCount=Plugin.Settings.TeamCount;
+            var free=Game.Players(__instance).Where(p=>!Game.Get<bool>(p,"entered") && !Game.Get<bool>(p,"cpu"))
+                .Select(Game.Id).Where(id=>!reserved.Contains(id));
+            var additions=TeamDraft.PickCpuSlots(entered,free,Plugin.PlayerCapacity,teamCount);
+            if(entered.Length+additions.Length<teamCount)
+                return RejectStart(__instance,"チーム数に対して参加者・空き枠が不足しています。");
+            foreach(int id in additions)
             {
-                var free=Game.Players(__instance)
-                    .Where(p=>!Game.Get<bool>(p,"entered") && !Game.Get<bool>(p,"cpu"))
-                    .Select(Game.Id).Where(id=>!reserved.Contains(id));
-                int? cpuSlot=TeamDraft.PickCpuSlot(entered,free,Plugin.PlayerCapacity);
-                if (!cpuSlot.HasValue) return RejectStart(__instance,"No free slot for the balancing CPU.");
-                var cpu=Game.Players(__instance).First(p=>Game.Id(p)==cpuSlot.Value);
+                var cpu=Game.Players(__instance).First(p=>Game.Id(p)==id);
                 Game.Set(cpu,"cpuLevel",2);
-                Game.Call(__instance,"ToggleCpu",cpuSlot.Value);
-                if (!Game.Get<bool>(cpu,"cpu") || !Game.Get<bool>(cpu,"entered"))
+                Game.Call(__instance,"ToggleCpu",id);
+                if(Game.Get<bool>(cpu,"cpu"))state.AutoCpuSlots.Add(id);
+                if(!Game.Get<bool>(cpu,"cpu") || !Game.Get<bool>(cpu,"entered"))
+                {
+                    RemoveAutoCpus(__instance,state);
                     return RejectStart(__instance,"Failed to add balancing CPU.");
-                Game.Set(cpu,"netName","CPU"+(cpuSlot.Value+1));
-                state.AutoCpuSlot=cpuSlot;
-                entered=Game.Entered(__instance).Select(Game.Id).ToArray();
+                }
+                Game.Set(cpu,"netName","CPU"+(id+1));
             }
+            entered=Game.Entered(__instance).Select(Game.Id).ToArray();
             state.Participants.Clear();
             state.Participants.UnionWith(entered);
-            var assignment=TeamDraft.Create(entered,TeamRandom);
+            var assignment=TeamDraft.Create(entered,TeamRandom,teamCount);
             if (!state.AssignTeams(assignment) || !state.StartMatch())
+            {
+                RemoveAutoCpus(__instance,state);
+                Plugin.Clear(__instance);
                 return RejectStart(__instance,"Unable to start balanced teams.");
+            }
+            Plugin.Log.LogInfo($"[BSP DEBUG] team-count={teamCount} sizes="+
+                string.Join(",",Enumerable.Range(0,teamCount).Select(team=>assignment.Count(value=>value==team)))+
+                " auto-cpus="+string.Join(",",additions.Select(id=>id+1)));
             TeamColors.Apply(__instance,state);
             Diagnostics.Roster(__instance,"match-start");
             Plugin.Log.LogInfo("Random teams: "+string.Join(",",entered.Select(id=>"P"+(id+1)+"=T"+(state.TeamOf(id)+1))));
@@ -290,10 +305,9 @@ namespace BattleShrimpPlus
                     var pad=Game.Call<object>(__instance,"PadOf",p) as Gamepad;
                     if(pad==null)continue;
                     var options = state.Options(id);
-                    if (options.Length != MatchState.OfferCount) continue;
-                    if (pad.dpad.left.wasPressedThisFrame) OnlineBridge.Submit(__instance,id,Wire.ToAction(options[0]));
-                    else if (pad.dpad.up.wasPressedThisFrame) OnlineBridge.Submit(__instance,id,Wire.ToAction(options[1]));
-                    else if (pad.dpad.right.wasPressedThisFrame) OnlineBridge.Submit(__instance,id,Wire.ToAction(options[2]));
+                    if (options.Length >= 1 && pad.dpad.left.wasPressedThisFrame) OnlineBridge.Submit(__instance,id,Wire.ToAction(options[0]));
+                    else if (options.Length >= 2 && pad.dpad.up.wasPressedThisFrame) OnlineBridge.Submit(__instance,id,Wire.ToAction(options[1]));
+                    else if (options.Length >= 3 && pad.dpad.right.wasPressedThisFrame) OnlineBridge.Submit(__instance,id,Wire.ToAction(options[2]));
                     else if (pad.dpad.down.wasPressedThisFrame) OnlineBridge.Submit(__instance,id,WireAction.SkipBuff);
                 }
                 return true;

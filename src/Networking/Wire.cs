@@ -19,7 +19,7 @@ namespace BattleShrimpPlus
 
     public static class Wire
     {
-        public const string Version = "bsp-07";
+        public const string Version = "bsp-08";
         public const int CommandSize = 23;
         public const int MaxPacketSize = 512;
         private const byte CommandTag=1, SnapshotTag=2;
@@ -96,7 +96,7 @@ namespace BattleShrimpPlus
             return stream.ToArray();
         }
 
-        public static bool TrySnapshot(byte[] bytes,float now,out Guid match,out int round,out MatchState state,BuffTuning tuning=null)
+        public static bool TrySnapshot(byte[] bytes,float now,out Guid match,out int round,out MatchState state,BuffTuning tuning=null,int enabledBuffMask=MatchState.AllBuffMask,int? expectedTeamCount=null)
         {
             match=default;round=0;state=null;
             const int snapshotSize=21+MatchState.Capacity*40;
@@ -104,7 +104,8 @@ namespace BattleShrimpPlus
             using var reader=new BinaryReader(new MemoryStream(bytes));
             reader.ReadByte();match=new Guid(reader.ReadBytes(16));round=reader.ReadInt32();
             if(round<0) return false;
-            var parsed=new MatchState(tuning);
+            if((enabledBuffMask & ~MatchState.AllBuffMask)!=0)return false;
+            var parsed=new MatchState(tuning,enabledBuffMask);
             parsed.RestoreIdentity(match,round);
             var teams=new int[MatchState.Capacity];
             for(int id=0;id<MatchState.Capacity;id++)
@@ -124,6 +125,11 @@ namespace BattleShrimpPlus
                 r.ShieldUntil=now+active;r.ReadyAt=now+cooldown;
             }
             if (!parsed.AssignTeams(teams)) return false;
+            if(expectedTeamCount.HasValue && round>0)
+            {
+                int actual=parsed.HasTeams?teams.Max()+1:0;
+                if(actual!=expectedTeamCount.Value)return false;
+            }
             state=parsed;return true;
         }
     }

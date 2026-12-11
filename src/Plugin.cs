@@ -11,7 +11,7 @@ using UnityEngine;
 
 namespace BattleShrimpPlus
 {
-    [BepInPlugin(Id, "Battle Shrimp Plus (experimental)", "0.8.0")]
+    [BepInPlugin(Id, "Battle Shrimp Plus (experimental)", "0.8.1")]
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Id = "local.battleshrimp.plus";
@@ -21,7 +21,7 @@ namespace BattleShrimpPlus
         internal static SettingsStore Store { get; private set; }
         internal static bool Teams => Settings.Teams;
         internal static int PlayerCapacity => Settings.PlayerCapacity;
-        internal static bool Buffs => Settings.Buffs;
+        internal static bool Buffs => Settings.EffectiveBuffMask != 0;
         internal static bool Online => Settings.Online;
         internal static bool Replay => Settings.Replay;
         internal static bool ShowKd => Settings.ShowKd;
@@ -37,7 +37,7 @@ namespace BattleShrimpPlus
         internal static ManualLogSource Log;
         private Harmony harmony;
         private static readonly ConditionalWeakTable<object,MatchState> States = new ConditionalWeakTable<object,MatchState>();
-        internal static MatchState State(object g) => States.GetValue(g,_ => new MatchState(Tuning));
+        internal static MatchState State(object g) => States.GetValue(g,_ => new MatchState(Tuning,Settings.EffectiveBuffMask));
         internal static bool HasStarted(object g) => States.TryGetValue(g,out var state) && state.HasStarted;
         internal static void Clear(object g) => States.Remove(g);
 

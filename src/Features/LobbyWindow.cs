@@ -85,7 +85,7 @@ namespace BattleShrimpPlus
                 GUILayout.Label($"参加 {Game.Entered(instance).Count()} / 生成 {Game.Players(instance).Count()} / 設定 {Plugin.PlayerCapacity}");
                 GUILayout.Label("十字キー/左スティック: 移動  A: 決定  B: 閉じる");
                 Menu.Draw(Rows(instance));
-                if(Plugin.Teams)GUILayout.Label("奇数参加時はCPUを1体補充します。");
+                if(Plugin.Teams)GUILayout.Label($"{Plugin.Settings.TeamCount}チームに編成。均等化できる場合はCPU補充。");
             }
             finally {GUILayout.EndArea();}
         }

@@ -12,7 +12,11 @@ namespace BattleShrimpPlus
         internal bool Online=true;
         internal int PlayerCapacity=4;
         internal bool Buffs=true, Replay=true, ShowKd=true, DebugLog=true;
+        internal int TeamCount=2;
         internal int TeamOneColor=0, TeamTwoColor=1;
+        // 一括OFFでも個別設定は保持し、再度ONにした際に復元する。
+        internal int BuffMask=MatchState.AllBuffMask;
+        internal int EffectiveBuffMask => Buffs ? BuffMask : 0;
         internal int ManualArea;
         internal BuffTuning Tuning=BuffTuning.Default;
 
@@ -25,6 +29,8 @@ namespace BattleShrimpPlus
         {
             if (!TeamDraft.IsCapacity(PlayerCapacity))
                 throw new InvalidOperationException("Select 4, 6, 8 or 10 player slots.");
+            if (!TeamDraft.IsTeamCount(TeamCount)) throw new InvalidOperationException("チーム数は2〜4を指定してください。");
+            if ((BuffMask & ~MatchState.AllBuffMask) != 0) throw new InvalidOperationException("敗者強化設定が不正です。");
             if (TeamOneColor<0 || TeamOneColor>3 || TeamTwoColor<0 || TeamTwoColor>3 || TeamOneColor==TeamTwoColor)
                 throw new InvalidOperationException("チーム色は異なる2色を指定してください。");
             if (!new[]{0,1,2,4,8}.Contains(ManualArea))
@@ -71,6 +77,8 @@ namespace BattleShrimpPlus
             s.PlayerCapacity=TransferValue("Experimental","player-capacity",capacity,"4/6/8/10 slots; restart required",save);
             s.Online=TransferValue("Experimental","PrivateOnline",s.Online,"Private online rooms; enabled by default; restart required",save);
             s.Buffs=TransferValue("Rules","LoserBuffs",s.Buffs,"Enable loser upgrades",save);
+            s.TeamCount=TransferValue("Rules","team-count",s.TeamCount,"2/3/4 teams",save);
+            s.BuffMask=TransferValue("Buffs","enabled-mask",s.BuffMask,"Enabled upgrades: range=1,size=2,shield=4,speed=8,rate=16",save);
             s.Replay=TransferValue("Rules","KillReplay",s.Replay,"Play final-kill replay",save);
             s.ShowKd=TransferValue("Rules","show-kd",s.ShowKd,"Show K/D in MOD HUD",save);
             s.ManualArea=TransferValue("Rules","AreaMultiplier",s.ManualArea,"0=auto, or 1/2/4/8",save);

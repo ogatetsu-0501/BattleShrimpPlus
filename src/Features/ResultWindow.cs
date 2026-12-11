@@ -152,7 +152,7 @@ namespace BattleShrimpPlus
             string[] keys={"←","↑","→"};
             for(int i=0;i<options.Length;i++)
             {
-                float x=26+i*300;
+                float x=(Width-options.Length*288-(options.Length-1)*12)/2+i*300;
                 if(ResultSkin.Button(new Rect(x,376,288,82),keys[i]+"  "+BattlePatches.BuffLabel(options[i]),19,false))
                     OnlineBridge.Submit(instance,id,Wire.ToAction(options[i]));
             }

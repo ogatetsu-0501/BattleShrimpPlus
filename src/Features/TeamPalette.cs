@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 namespace BattleShrimpPlus
 {
@@ -15,6 +16,14 @@ namespace BattleShrimpPlus
         };
         // 元ゲームの4色を維持し、5〜10番には別系統の個人色を使用する。
         private static readonly int[] Extra={0xA66CFF,0x26E0C6,0xFF79BA,0xFF963B,0xB5DC54,0xB9C7E3};
+
+        // 既存の2色の設定を維持し、3・4チーム目は残った色を順に使う。
+        public static int[] ColorOrder(int first,int second)
+        {
+            if(first<0 || first>=FamilyCount || second<0 || second>=FamilyCount || first==second)
+                throw new ArgumentException("Invalid team colors.");
+            return new[]{first,second}.Concat(Enumerable.Range(0,FamilyCount).Where(i=>i!=first && i!=second)).ToArray();
+        }
 
         public static int Member(int family,int member)
         {

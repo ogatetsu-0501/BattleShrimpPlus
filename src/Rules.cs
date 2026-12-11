@@ -91,59 +91,70 @@ namespace BattleShrimpPlus
         public void ResetRound() { ShieldUntil = 0f; ReadyAt = 0f; }
     }
 
-    // 参加している枠だけを対象に、2チームを均等に抽選する。
+    // 参加枠をランダムに並べ、選択された2〜4チームへ人数差1以内で割り振る。
     public static class TeamDraft
     {
         public const int Unassigned = -1;
         public const int TeamCount = 2;
+        public const int MaxTeams = 4;
         public static bool IsCapacity(int value) => value == 4 || value == 6 || value == 8 || value == 10;
+        public static bool IsTeamCount(int value) => value >= TeamCount && value <= MaxTeams;
 
-        // 奇数なら予約されていない空き枠を1つ選ぶ。偶数なら追加しない。
-        public static int? PickCpuSlot(IEnumerable<int> entered, IEnumerable<int> available, int capacity)
+        // 全チームに最低1人を確保する。均等化できる場合だけ追加のCPUを使う。
+        // 予約枠は呼び出し元で除外し、既存の参加枠はここでも除外する。
+        public static int[] PickCpuSlots(IEnumerable<int> entered, IEnumerable<int> available, int capacity, int teamCount)
         {
             if (!IsCapacity(capacity)) throw new ArgumentOutOfRangeException(nameof(capacity));
+            if (!IsTeamCount(teamCount)) throw new ArgumentOutOfRangeException(nameof(teamCount));
             var ids = entered.Distinct().ToArray();
-            if (ids.Length == 0 || ids.Length % TeamCount == 0) return null;
-            return available.Where(id => id >= 0 && id < capacity && !ids.Contains(id))
-                .Distinct().OrderBy(id => id).Select(id => (int?)id).FirstOrDefault();
+            if (ids.Length == 0) return Array.Empty<int>();
+            var free = available.Where(id => id >= 0 && id < capacity && !ids.Contains(id)).Distinct().OrderBy(id => id).ToArray();
+            int minimum = Math.Max(0, teamCount - ids.Length);
+            int total = ids.Length + minimum;
+            int equal = minimum + (teamCount - total % teamCount) % teamCount;
+            int needed = free.Length >= equal ? equal : minimum;
+            return free.Take(needed).ToArray();
         }
 
-        // Fisher–Yatesで全ての均等な組み合わせを等確率にする。
-        public static int[] Create(IEnumerable<int> entered, Random rng)
+        // Fisher–Yatesで参加順の偏りをなくし、余剰メンバーもランダムなチームに割り当てる。
+        public static int[] Create(IEnumerable<int> entered, Random rng, int teamCount = TeamCount)
         {
             var slots = entered.ToArray();
-            bool valid = slots.Length >= TeamCount && slots.Length <= MatchState.Capacity &&
-                slots.Length % TeamCount == 0 && slots.Distinct().Count() == slots.Length &&
-                slots.All(id => id >= 0 && id < MatchState.Capacity);
-            if (!valid) throw new ArgumentException("An even number of distinct entered slots is required.", nameof(entered));
+            bool valid = IsTeamCount(teamCount) && slots.Length >= teamCount && slots.Length <= MatchState.Capacity &&
+                slots.Distinct().Count() == slots.Length && slots.All(id => id >= 0 && id < MatchState.Capacity);
+            if (!valid) throw new ArgumentException("Invalid team roster.", nameof(entered));
             for (int i = slots.Length - 1; i > 0; i--)
             {
                 int j = rng.Next(i + 1);
                 (slots[i], slots[j]) = (slots[j], slots[i]);
             }
             var result = Enumerable.Repeat(Unassigned, MatchState.Capacity).ToArray();
+            int offset = slots.Length % teamCount == 0 ? 0 : rng.Next(teamCount);
+            // 均等時は従来のチーム番号の割り振りを保ち、不均等時は余剰側をランダム化する。
             for (int i = 0; i < slots.Length; i++)
-                result[slots[i]] = i < slots.Length / TeamCount ? 0 : 1;
+                result[slots[i]] = (i + offset) % teamCount;
             return result;
         }
 
-        // 個人戦・試合開始前の未割当も正当な状態とする。
+        // 個人戦・試合開始前の未割当を許容する。チーム戦では全チームが存在し人数差は最大1人。
         public static bool IsValid(int[] teams, IEnumerable<int> entered)
         {
             if (teams.Length != MatchState.Capacity) return false;
             var ids = new HashSet<int>(entered);
             if (ids.Any(id => id < 0 || id >= MatchState.Capacity)) return false;
             if (teams.All(team => team == Unassigned)) return true;
-            if (ids.Count < TeamCount || ids.Count % TeamCount != 0) return false;
+            int count = teams.Max() + 1;
+            if (!IsTeamCount(count) || ids.Count < count) return false;
             for (int id = 0; id < teams.Length; id++)
             {
                 if (ids.Contains(id))
                 {
-                    if (teams[id] < 0 || teams[id] >= TeamCount) return false;
+                    if (teams[id] < 0 || teams[id] >= count) return false;
                 }
                 else if (teams[id] != Unassigned) return false;
             }
-            return teams.Count(team => team == 0) == teams.Count(team => team == 1);
+            var sizes = Enumerable.Range(0,count).Select(team => teams.Count(value => value == team)).ToArray();
+            return sizes.Min() > 0 && sizes.Max() - sizes.Min() <= 1;
         }
     }
 
@@ -154,7 +165,7 @@ namespace BattleShrimpPlus
         public readonly PlayerRecord[] Records;
         public int[] TeamAssignment { get; private set; } =
             Enumerable.Repeat(TeamDraft.Unassigned, Capacity).ToArray();
-        public int? AutoCpuSlot { get; set; }
+        public readonly HashSet<int> AutoCpuSlots = new HashSet<int>();
         public int TeamOf(int id) => Valid(id) ? TeamAssignment[id] : TeamDraft.Unassigned;
         public bool HasTeams => TeamAssignment.Any(team => team >= 0);
 
@@ -165,8 +176,10 @@ namespace BattleShrimpPlus
             TeamAssignment = (int[])assignment.Clone();
             return true;
         }
-        public MatchState(BuffTuning tuning = null)
+        public MatchState(BuffTuning tuning = null, int enabledBuffMask = AllBuffMask)
         {
+            if ((enabledBuffMask & ~AllBuffMask) != 0) throw new ArgumentOutOfRangeException(nameof(enabledBuffMask));
+            EnabledBuffMask = enabledBuffMask;
             Tuning = tuning ?? BuffTuning.Default;
             Records = Enumerable.Range(0, Capacity).Select(_ => new PlayerRecord(Tuning)).ToArray();
         }
@@ -177,17 +190,20 @@ namespace BattleShrimpPlus
         public int RoundNumber { get; private set; }
         public void RestoreIdentity(Guid match,int round) { MatchId=match; RoundNumber=round; }
         public const int OfferCount = 3;
+        public const int AllBuffMask = 0b11111;
+        public int EnabledBuffMask { get; }
         private static readonly Buff[] AllBuffs = (Buff[])Enum.GetValues(typeof(Buff));
+        public static bool IsBuffEnabled(int mask, Buff buff) => (mask & (1 << (int)buff)) != 0;
         private readonly byte[] offers = new byte[Capacity];
         private readonly Random random = new Random();
         private bool hasOffered;
 
-        // 5種類から一様に3種類を選ぶ。マスクを保持し、選択画面の再描画で再抽選しない。
-        private static byte DrawOffer(Random rng)
+        // 有効な候補から最大3種類。1〜2種類のみならその全て、0種類なら選択なし。
+        private byte DrawOffer(Random rng)
         {
-            var pool = (Buff[])AllBuffs.Clone();
+            var pool = AllBuffs.Where(buff => IsBuffEnabled(EnabledBuffMask,buff)).ToArray();
             byte mask = 0;
-            for (int i = 0; i < OfferCount; i++)
+            for (int i = 0; i < Math.Min(OfferCount,pool.Length); i++)
             {
                 int j = rng.Next(i, pool.Length);
                 (pool[i], pool[j]) = (pool[j], pool[i]);
@@ -209,9 +225,9 @@ namespace BattleShrimpPlus
         public bool RestoreOffer(int id, byte mask)
         {
             if (!Valid(id) || !Participants.Contains(id)) return false;
-            int validMask = (1 << AllBuffs.Length) - 1;
-            bool isValid = (mask & ~validMask) == 0 &&
-                AllBuffs.Count(buff => (mask & (1 << (int)buff)) != 0) == OfferCount;
+            int expected = Math.Min(OfferCount,AllBuffs.Count(buff => IsBuffEnabled(EnabledBuffMask,buff)));
+            bool isValid = expected > 0 && (mask & ~EnabledBuffMask) == 0 &&
+                AllBuffs.Count(buff => IsBuffEnabled(mask,buff)) == expected;
             if (!isValid) return false;
             offers[id] = mask;
             Pending.Add(id);
@@ -248,7 +264,7 @@ namespace BattleShrimpPlus
         // 同じラウンドの結果が再通知されても強化枠を再発行しない。
         public void Offer(int winner, bool teams, int[] assignment, Random rng = null)
         {
-            if (hasOffered) return;
+            if (hasOffered || EnabledBuffMask == 0) return;
             hasOffered = true;
             Pending.Clear();
             foreach (int id in Participants.OrderBy(id => id))

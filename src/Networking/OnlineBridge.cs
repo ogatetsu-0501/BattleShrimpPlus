@@ -166,7 +166,8 @@ namespace BattleShrimpPlus
             if (!Plugin.Enabled || !Plugin.Online) return;
             __result += "-" + Wire.Version + "-" + ExtendedSlots.Capacity() + "-" +
                 (Plugin.Teams ? "t" : "f") + (Plugin.Buffs ? "b" : "n") + (Plugin.Replay ? "r" : "n") + "-" +
-                Plugin.ManualArea + "-" + Plugin.Settings.TeamOneColor + "-" + Plugin.Settings.TeamTwoColor + "-" + Plugin.Tuning.CompatibilityKey;
+                Plugin.ManualArea + "-" + Plugin.Settings.TeamOneColor + "-" + Plugin.Settings.TeamTwoColor + "-" +
+                (Plugin.Teams?Plugin.Settings.TeamCount:0) + "-" + Plugin.Settings.EffectiveBuffMask + "-" + Plugin.Tuning.CompatibilityKey;
         }
 
         // 4を一括置換せず、Steamの作成上限・満員判定だけを識別して変更する。
@@ -311,7 +312,8 @@ namespace BattleShrimpPlus
                     var state=Plugin.State(game);
                     if(Wire.Authorized(cmd,state,owned.Cast<int>()))Apply(game,state,cmd.Slot,cmd.Action);
                 }
-                else if(sender==ServerId && Wire.TrySnapshot(bytes,Time.time,out var match,out var round,out var state,Plugin.Tuning))
+                else if(sender==ServerId && Wire.TrySnapshot(bytes,Time.time,out var match,out var round,out var state,Plugin.Tuning,
+                    Plugin.Settings.EffectiveBuffMask,Plugin.Teams?Plugin.Settings.TeamCount:0))
                 {
                     remoteMatch=match;remoteRound=round;RemoteState=state;
                     if(Game.DisplayActive(game))TeamColors.Apply(game,state);

@@ -18,7 +18,7 @@ namespace BattleShrimpPlus
         private static readonly ConditionalWeakTable<MatchState,Samples> History=new ConditionalWeakTable<MatchState,Samples>();
         private static bool Enabled => Plugin.Settings!=null && Plugin.Settings.DebugLog;
         private static void Log(string text) { if(Enabled)Plugin.Log.LogInfo("[BSP DEBUG] "+text); }
-        internal static void Settings() => Log($"settings slots={Plugin.PlayerCapacity} teams={Plugin.Teams} area={Plugin.ManualArea} buffs={Plugin.Buffs} replay={Plugin.Replay} tuning={Plugin.Tuning.CompatibilityKey}");
+        internal static void Settings() => Log($"settings slots={Plugin.PlayerCapacity} teams={Plugin.Teams} team-count={Plugin.Settings.TeamCount} buff-mask={Plugin.Settings.EffectiveBuffMask} area={Plugin.ManualArea} buffs={Plugin.Buffs} replay={Plugin.Replay} tuning={Plugin.Tuning.CompatibilityKey}");
         internal static void AfterBuildPlayers(object __instance) => Roster(__instance,"build-players");
         internal static void Roster(object instance,string phase)
         {

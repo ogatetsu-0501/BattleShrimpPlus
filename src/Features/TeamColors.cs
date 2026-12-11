@@ -19,8 +19,21 @@ namespace BattleShrimpPlus
         private static readonly ConditionalWeakTable<object,Palette> Originals=new ConditionalWeakTable<object,Palette>();
         private static readonly ConditionalWeakTable<object,VisualColor> Visuals=new ConditionalWeakTable<object,VisualColor>();
 
-        internal static int Index(int team) => team==0 ? Plugin.Settings.TeamOneColor : Plugin.Settings.TeamTwoColor;
-        internal static string Name(int team) => team>=0 && team<2 ? Names[Index(team)]+"チーム" : "個人";
+        internal static int Index(int team)
+        {
+            int first=Plugin.Settings.TeamOneColor,second=Plugin.Settings.TeamTwoColor;
+            if(team==0)return first;
+            if(team==1)return second;
+            // 追加チームの色は未使用の2色。毎フレームの配列生成は避ける。
+            for(int color=0;color<TeamPalette.FamilyCount;color++)
+            {
+                if(color==first || color==second)continue;
+                if(team==2)return color;
+                team--;
+            }
+            throw new ArgumentOutOfRangeException(nameof(team));
+        }
+        internal static string Name(int team) => team>=0 && team<TeamDraft.MaxTeams ? Names[Index(team)]+"チーム" : "個人";
         private static Color FromRgb(int rgb) => new Color32((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb,255);
         internal static Color Individual(int id) => FromRgb(TeamPalette.Individual(id));
         internal static Color ColorOf(MatchState state,int id)

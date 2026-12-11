@@ -90,6 +90,13 @@ namespace BattleShrimpPlus
             Action<int> move=direction=>set(options[(index+direction+options.Length)%options.Length]);
             return new MenuRow(label,format(value),move,()=>move(1));
         }
+        private static MenuRow BuffRow(string label,Buff buff) =>
+            ToggleRow(label,MatchState.IsBuffEnabled(draft.BuffMask,buff),enabled=>
+            {
+                int bit=1 << (int)buff;
+                if(enabled)draft.BuffMask|=bit;
+                else draft.BuffMask&=~bit;
+            });
         private static MenuRow NumberRow(string label,int value,int min,int max,int step,Action<int> set) =>
             new MenuRow(label,value.ToString(),direction=>set(Mathf.Clamp(value+direction*step,min,max)),
                 ()=>set(Mathf.Clamp(value+step,min,max)));
@@ -102,6 +109,8 @@ namespace BattleShrimpPlus
                 rows.Add(ChoiceRow("最大人数",draft.PlayerCapacity,new[]{4,6,8,10},v=>v+"人",v=>draft.PlayerCapacity=v));
                 rows.Add(ToggleRow("プライベートオンライン",draft.Online,v=>draft.Online=v));
                 rows.Add(ToggleRow("チーム戦",draft.Teams,v=>draft.Teams=v));
+                if(draft.Teams)rows.Add(ChoiceRow("チーム数",draft.TeamCount,new[]{2,3,4},v=>v+"チーム",v=>draft.TeamCount=v));
+                rows.Add(ToggleRow("敗者強化（一括）",draft.Buffs,v=>draft.Buffs=v));
                 rows.Add(ToggleRow("K/D・首位表示",draft.ShowKd,v=>draft.ShowKd=v));
                 rows.Add(ToggleRow("キルリプレイ",draft.Replay,v=>draft.Replay=v));
                 rows.Add(ToggleRow("デバッグログ",draft.DebugLog,v=>draft.DebugLog=v));
@@ -110,11 +119,17 @@ namespace BattleShrimpPlus
                 {
                     rows.Add(ChoiceRow("チーム1の色",draft.TeamOneColor,new[]{0,1,2,3},v=>TeamColors.Names[v],v=>draft.TeamOneColor=v));
                     rows.Add(ChoiceRow("チーム2の色",draft.TeamTwoColor,new[]{0,1,2,3},v=>TeamColors.Names[v],v=>draft.TeamTwoColor=v));
+
                 }
             }
             else if(tab==1)
             {
-                rows.Add(ToggleRow("敗者強化",draft.Buffs,v=>draft.Buffs=v));
+                rows.Add(ToggleRow("敗者強化（一括）",draft.Buffs,v=>draft.Buffs=v));
+                rows.Add(BuffRow("射程強化",Buff.Range));
+                rows.Add(BuffRow("弾サイズ強化",Buff.Size));
+                rows.Add(BuffRow("弾速強化",Buff.BulletSpeed));
+                rows.Add(BuffRow("連射速度強化",Buff.FireRate));
+                rows.Add(BuffRow("シールド強化",Buff.Shield));
                 var t=draft.Tuning;
                 rows.Add(NumberRow("射程（%）",t.RangePercent,0,100,1,v=>SetTuning(range:v)));
                 rows.Add(NumberRow("弾サイズ（%）",t.SizePercent,0,100,1,v=>SetTuning(size:v)));
@@ -168,6 +183,10 @@ namespace BattleShrimpPlus
                 if(selected!=tab)SetTab(selected);
                 GUILayout.Label("LB/RB: タブ  十字キー/左スティック: 移動・変更  A: 決定  B: 戻る");
                 Menu.Draw(Rows(instance));
+                if(tab==0 && draft.Teams && draft.TeamOneColor!=draft.TeamTwoColor)
+                    GUILayout.Label("チーム色: "+string.Join(" / ",TeamPalette.ColorOrder(draft.TeamOneColor,draft.TeamTwoColor)
+                        .Take(draft.TeamCount).Select(color=>TeamColors.Names[color])));
+                if(tab==1)GUILayout.Label(draft.EffectiveBuffMask==0?"敗者強化なし":"有効な強化から最大3種類を抽選");
                 GUILayout.Label("現在のオンライン: "+(Plugin.Online?"有効":"無効")+"（フレンドルーム専用）");
                 if(Plugin.Online || draft.Online || Plugin.PlayerCapacity!=draft.PlayerCapacity)
                     GUILayout.Label("保存後、ゲームの再起動が必要です。");

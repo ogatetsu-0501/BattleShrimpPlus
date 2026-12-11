@@ -176,8 +176,8 @@ foreach(int capacity in new[]{4,6,8,10})
 {
     var players=Enumerable.Range(0,capacity).ToArray();
     var odd=players.Take(capacity-1).ToArray();
-    Check(TeamDraft.IsCapacity(capacity) && TeamDraft.PickCpuSlot(odd,players,capacity)==capacity-1 &&
-        !TeamDraft.PickCpuSlot(players,players,capacity).HasValue,"balanced CPU slot for "+capacity);
+    Check(TeamDraft.IsCapacity(capacity) && TeamDraft.PickCpuSlots(odd,players,capacity,2).SequenceEqual(new[]{capacity-1}) &&
+        TeamDraft.PickCpuSlots(players,players,capacity,2).Length==0,"balanced CPU slot for "+capacity);
     var composition=new System.Collections.Generic.HashSet<string>();
     for(int i=0;i<100;i++)
     {
@@ -204,8 +204,8 @@ foreach(int capacity in new[]{4,6,8,10})
     Check(teamPacket.Length<=Wire.MaxPacketSize && Wire.TrySnapshot(teamPacket,0,out _,out _,out var remote) &&
         remote.TeamAssignment.SequenceEqual(initial),"host assignment sync for "+capacity);
 }
-Check(!TeamDraft.PickCpuSlot(new[]{0,1,2},Array.Empty<int>(),4).HasValue &&
-    TeamDraft.PickCpuSlot(new[]{0,2,4},new[]{1,3,5},6)==1,"CPU does not use reserved or occupied slots");
+Check(TeamDraft.PickCpuSlots(new[]{0,1,2},Array.Empty<int>(),4,2).Length==0 &&
+    TeamDraft.PickCpuSlots(new[]{0,2,4},new[]{1,3,5},6,2).SequenceEqual(new[]{1}),"CPU does not use reserved or occupied slots");
 Check(!MatchState.Allies(0,1,true,Enumerable.Repeat(-1,10).ToArray()),"unassigned players are not allies");
 Check(!TeamDraft.IsValid(new[]{0,0,0,1,-1,-1,-1,-1,-1,-1},new[]{0,1,2,3}),"unbalanced host assignment rejected");
 var top=new MatchState();
@@ -284,3 +284,53 @@ menuCursor.Select(menuCursor.Index,3);
 Check(menuCursor.Index==2,"menu cursor adjusts to removed rows");
 menuCursor.Reset();
 Check(menuCursor.Index==0 && menuCursor.Page(7)==0,"menu cursor resets for next tab");
+
+
+// 2〜4チームの全人数を確認。空き枠がない場合も人数差は最大1人。
+for(int teamCount=2;teamCount<=4;teamCount++)
+{
+    for(int playerCount=teamCount;playerCount<=10;playerCount++)
+    {
+        var multi=new MatchState();
+        multi.Participants.UnionWith(Enumerable.Range(0,playerCount));
+        var arrangement=TeamDraft.Create(multi.Participants,new Random(100+playerCount),teamCount);
+        Check(multi.AssignTeams(arrangement) && arrangement.Where(x=>x>=0).Distinct().Count()==teamCount,
+            $"valid {teamCount} teams for {playerCount} players");
+        var survivors=multi.Participants.Where(id=>arrangement[id]==teamCount-1).ToArray();
+        Check(multi.ResolveWinner(survivors,true,arrangement).HasValue &&
+            !multi.ResolveWinner(multi.Participants,true,arrangement).HasValue,$"multi-team elimination {teamCount}/{playerCount}");
+        multi.NewRound();
+        multi.Offer(survivors[0],true,arrangement);
+        Check(multi.Pending.SetEquals(multi.Participants.Except(survivors)),$"all losing teams receive offers {teamCount}/{playerCount}");
+        var multiPacket=Wire.Snapshot(multi,0);
+        Check(Wire.TrySnapshot(multiPacket,0,out _,out _,out var multiRemote,expectedTeamCount:teamCount) &&
+            multiRemote.TeamAssignment.SequenceEqual(arrangement) &&
+            !Wire.TrySnapshot(multiPacket,0,out _,out _,out _,expectedTeamCount:0),$"multi-team snapshot {teamCount}/{playerCount}");
+    }
+}
+Check(TeamDraft.PickCpuSlots(new[]{0,1,2,3},Enumerable.Range(0,10),10,3).SequenceEqual(new[]{4,5}),"three teams add two CPUs for balance");
+Check(TeamDraft.PickCpuSlots(new[]{0,1,2,3,4,5,6},Enumerable.Range(0,10),10,4).SequenceEqual(new[]{7}),"four teams fill to eight");
+Check(TeamDraft.PickCpuSlots(Enumerable.Range(0,9),Enumerable.Range(0,10),10,4).Length==0,"avoid unnecessary CPUs when exact balance impossible");
+Check(TeamDraft.PickCpuSlots(new[]{0,1},new[]{3,5},6,4).SequenceEqual(new[]{3,5}),"minimum four team members");
+Check(TeamPalette.ColorOrder(2,0).SequenceEqual(new[]{2,0,1,3}),"additional teams use unused color families");
+
+// 全32通りの強化有効マスクを検証。一括OFFでもラウンド進行を止めない。
+for(int mask=0;mask<=MatchState.AllBuffMask;mask++)
+{
+    var filtered=new MatchState(enabledBuffMask:mask);
+    filtered.Participants.UnionWith(new[]{0,1});
+    filtered.NewRound();filtered.TryEndRound();filtered.Offer(0,false,filtered.TeamAssignment,new Random(17));
+    var choices=filtered.Options(1);
+    int expected=Math.Min(MatchState.OfferCount,Enumerable.Range(0,5).Count(i=>(mask & (1<<i))!=0));
+    Check(choices.Length==expected && choices.All(buff=>MatchState.IsBuffEnabled(mask,buff)) &&
+        filtered.Pending.Contains(1)==(expected>0),$"enabled buff mask {mask}");
+    var filteredPacket=Wire.Snapshot(filtered,0);
+    Check(Wire.TrySnapshot(filteredPacket,0,out _,out _,out var filteredRemote,enabledBuffMask:mask) &&
+        filteredRemote.Options(1).SequenceEqual(choices),$"filtered offer snapshot {mask}");
+    if(expected>0)filtered.Skip(1);
+    Check(filtered.RequestContinue(),$"result proceeds after disabled or skipped buffs {mask}");
+}
+var onlyRange=new MatchState(enabledBuffMask:1);
+onlyRange.Participants.Add(0);
+Check(!onlyRange.RestoreOffer(0,4) && onlyRange.RestoreOffer(0,1) && !onlyRange.Choose(0,Buff.Shield),
+    "disabled shield cannot be restored or selected");
